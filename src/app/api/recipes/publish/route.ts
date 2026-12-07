@@ -6,6 +6,7 @@ import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
 import { scaleNutrition } from "@/modules/nutrition";
 import { reviewRecipeForPublication } from "@/modules/recipes/ai-reviewer";
+import { findAndStoreRecipePhoto } from "@/modules/recipes/photo-finder";
 import { buildSavedRecipe, type RecipeIngredient } from "@/modules/recipes/types";
 
 const publishSchema = z.object({
@@ -139,6 +140,19 @@ export async function POST(request: Request) {
         aiReviewNote: review.reason,
       })
       .returning();
+
+    // Recherche & sauvegarde immédiate de la photo correspondante (IA textuelle + Wikimedia -> recipe_photos)
+    if (inserted?.id) {
+      try {
+        await findAndStoreRecipePhoto({
+          recipeId: `community-${inserted.id}`,
+          recipeName: computed.name,
+          ingredients: typedIngredients.map((i) => i.food.name),
+        });
+      } catch {
+        // Non bloquant
+      }
+    }
 
     return NextResponse.json({
       approved: true,

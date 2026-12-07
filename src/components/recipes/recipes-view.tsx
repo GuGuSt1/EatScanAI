@@ -250,7 +250,40 @@ export function RecipesView() {
     [todayIso, communityRecipes, userId],
   );
 
-  // Charge/génère la photo exacte de chaque plat du jour 1 seule fois (sauvegardée en base PostgreSQL)
+  // Charge en 1 requête toutes les photos déjà stockées en base PostgreSQL
+  useEffect(() => {
+    let cancelled = false;
+    const allIds = Array.from(
+      new Set([
+        ...RECIPES_CATALOG.map((r) => r.id),
+        ...communityRecipes.map((r) => r.id),
+        ...recipes.map((r) => r.id),
+      ]),
+    );
+    if (allIds.length === 0) return;
+
+    async function preloadStoredPhotos() {
+      try {
+        const res = await fetch(
+          `/api/ai/meal-photo?ids=${encodeURIComponent(allIds.slice(0, 100).join(","))}`,
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { photos?: Record<string, string> };
+        if (!cancelled && data.photos) {
+          setGeneratedPhotos((prev) => ({ ...data.photos, ...prev }));
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+
+    void preloadStoredPhotos();
+    return () => {
+      cancelled = true;
+    };
+  }, [communityRecipes, recipes]);
+
+  // Recherche & stocke 1 seule fois la photo exacte de chaque plat du jour (IA textuelle + Wikimedia -> PostgreSQL)
   useEffect(() => {
     if (!todayIso) return;
     let cancelled = false;
@@ -284,7 +317,7 @@ export function RecipesView() {
             [recipe.id]: data.imageUrl!,
           }));
         } catch {
-          // Garde la photo de secours si la génération échoue
+          // Garde la photo de secours si la recherche échoue
         } finally {
           if (!cancelled) {
             setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: false }));
@@ -299,6 +332,47 @@ export function RecipesView() {
       cancelled = true;
     };
   }, [dailySuggestions, generatedPhotos, todayIso]);
+
+  // Quand on ouvre la popup détail d'une recette sans photo stockée, on la recherche & stocke automatiquement
+  useEffect(() => {
+    if (!detailRecipe) return;
+    const recipe = detailRecipe;
+    if (generatedPhotos[recipe.id] || requestedPhotosRef.current.has(recipe.id)) {
+      return;
+    }
+
+    let cancelled = false;
+    requestedPhotosRef.current.add(recipe.id);
+
+    async function fetchDetailPhoto() {
+      try {
+        const res = await fetch("/api/ai/meal-photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipeId: recipe.id,
+            recipeName: recipe.name,
+            ingredients: recipe.ingredients.map((i) => i.food.name),
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { imageUrl?: string };
+        if (data.imageUrl && !cancelled) {
+          setGeneratedPhotos((prev) => ({
+            ...prev,
+            [recipe.id]: data.imageUrl!,
+          }));
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    void fetchDetailPhoto();
+    return () => {
+      cancelled = true;
+    };
+  }, [detailRecipe, generatedPhotos]);
 
   const dailyMenuTotals = useMemo(
     () => sumNutrition(dailySuggestions.map((r) => r.totalNutrition)),
@@ -521,6 +595,29 @@ export function RecipesView() {
       cookedWeightGrams: validCooked ?? null,
       ingredients,
     });
+
+    // Lance automatiquement la recherche photo IA textuelle + stockage permanent pour le nouveau plat
+    void fetch("/api/ai/meal-photo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipeId: saved.id,
+        recipeName: saved.name,
+        ingredients: saved.ingredients.map((i) => i.food.name),
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { imageUrl?: string } | null) => {
+        if (data?.imageUrl) {
+          setGeneratedPhotos((prev) => ({
+            ...prev,
+            [saved.id]: data.imageUrl!,
+          }));
+        }
+      })
+      .catch(() => {
+        // Non bloquant
+      });
 
     setBuilderOpen(false);
     notify(
