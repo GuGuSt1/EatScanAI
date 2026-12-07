@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { DevicePermissionsCard } from "@/components/settings/device-permissions-card";
 import { useDiary, type DietMode } from "@/modules/diary";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
@@ -259,6 +260,9 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Autorisations appareil : Notifications, Micro & Caméra */}
+      <DevicePermissionsCard />
     </div>
   );
 }
