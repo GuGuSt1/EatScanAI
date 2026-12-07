@@ -1,13 +1,15 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   BookOpen,
   CalendarCheck2,
   ChefHat,
   Cloud,
+  Loader2,
   LogIn,
   LogOut,
   ScanLine,
@@ -37,8 +39,39 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const router = useRouter();
+  const { data: session, isPending } = useSession();
   const user = session?.user ?? null;
+
+  // Redirige tout visiteur non connecté vers la page Connexion / Inscription (/login)
+  useEffect(() => {
+    if (!isPending && !user && pathname !== "/login") {
+      router.replace("/login");
+    }
+  }, [isPending, user, pathname, router]);
+
+  // Page Connexion / Inscription pleine largeur (sans sidebar ni barre mobile)
+  if (pathname === "/login") {
+    return (
+      <div className="min-h-screen bg-background px-4 py-6 sm:px-6">
+        {children}
+      </div>
+    );
+  }
+
+  // Pendant la vérification de session ou la redirection vers /login
+  if (isPending || !user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3 text-muted-foreground">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
@@ -153,21 +186,6 @@ export function AppShell({ children }: AppShellProps) {
       {/* Contenu principal */}
       <main className="flex-1 pb-24 md:pb-8">
         <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
-          {!user && pathname !== "/login" && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
-              <span>
-                <strong>Mode invité :</strong> aucune donnée n&apos;est
-                sauvegardée tant qu&apos;un compte n&apos;est pas connecté.
-              </span>
-              <Link
-                href="/login"
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-3 py-1 font-semibold text-primary-foreground hover:opacity-90"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Connecter un compte
-              </Link>
-            </div>
-          )}
           {children}
         </div>
       </main>

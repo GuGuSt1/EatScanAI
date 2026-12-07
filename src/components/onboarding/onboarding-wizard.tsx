@@ -15,7 +15,6 @@ import {
   Scale,
   Sparkles,
   Target,
-  User,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -25,6 +24,7 @@ import {
   DEFAULT_ONBOARDING_INPUT,
   computePersonalizedPlan,
   type BodyFatBracket,
+  type ComputedNutritionPlan,
   type DailyNeatLevel,
   type DietaryPreference,
   type GoalPace,
@@ -129,13 +129,21 @@ const DIET_PREFS: Array<{ id: DietaryPreference; label: string }> = [
 
 interface OnboardingWizardProps {
   onComplete?: () => void;
-  onSkip?: () => void;
+  onCompleteWithResult?: (
+    input: OnboardingProfileInput,
+    plan: ComputedNutritionPlan,
+  ) => void;
+  finishLabel?: string;
 }
 
-export function OnboardingWizard({ onComplete, onSkip }: OnboardingWizardProps) {
+export function OnboardingWizard({
+  onComplete,
+  onCompleteWithResult,
+  finishLabel = "Valider et démarrer mon suivi",
+}: OnboardingWizardProps) {
   const router = useRouter();
   const { updateGoals } = useDiary();
-  const { profile, saveProfile, dismissForSession } = useOnboardingProfile();
+  const { profile, saveProfile } = useOnboardingProfile();
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState<OnboardingProfileInput>(
@@ -166,19 +174,14 @@ export function OnboardingWizard({ onComplete, onSkip }: OnboardingWizardProps) 
   }
 
   function handleFinish() {
+    if (onCompleteWithResult) {
+      onCompleteWithResult(form, plan);
+      return;
+    }
     saveProfile(form, plan);
     updateGoals(plan.goals);
     if (onComplete) {
       onComplete();
-    } else {
-      router.push("/");
-    }
-  }
-
-  function handleSkip() {
-    dismissForSession();
-    if (onSkip) {
-      onSkip();
     } else {
       router.push("/");
     }
@@ -193,19 +196,10 @@ export function OnboardingWizard({ onComplete, onSkip }: OnboardingWizardProps) 
             <Sparkles className="h-3.5 w-3.5" />
             Profil morphologique &amp; objectifs • Étape {step}/{TOTAL_STEPS}
           </span>
-          <div className="flex items-center gap-3">
-            <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
-              <Clock className="h-3.5 w-3.5" />
-              ~45 sec
-            </span>
-            <button
-              type="button"
-              onClick={handleSkip}
-              className="text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              Passer
-            </button>
-          </div>
+          <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
+            <Clock className="h-3.5 w-3.5" />
+            ~45 sec
+          </span>
         </div>
         <Progress value={(step / TOTAL_STEPS) * 100} className="h-2" />
       </div>
@@ -222,35 +216,6 @@ export function OnboardingWizard({ onComplete, onSkip }: OnboardingWizardProps) 
                 <p className="mt-1 text-sm text-muted-foreground">
                   En 4 étapes rapides (1 clic par choix), on calibre tes calories, macros et micronutriments sur-mesure.
                 </p>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Ton prénom (optionnel)
-                  </label>
-                  <div className="relative">
-                    <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                      value={form.firstName}
-                      onChange={(e) => patch({ firstName: e.target.value })}
-                      placeholder="Ex: Augustin"
-                      className="w-full rounded-xl border border-border bg-background py-2.5 pl-9 pr-3 text-sm outline-none focus:border-primary"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                    Email du compte (optionnel)
-                  </label>
-                  <input
-                    type="email"
-                    value={form.email ?? ""}
-                    onChange={(e) => patch({ email: e.target.value })}
-                    placeholder="toi@exemple.fr"
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-primary"
-                  />
-                </div>
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -910,7 +875,7 @@ export function OnboardingWizard({ onComplete, onSkip }: OnboardingWizardProps) 
                 className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-xs hover:opacity-90"
               >
                 <Target className="h-4 w-4" />
-                Valider et démarrer mon suivi
+                {finishLabel}
               </button>
             )}
           </div>

@@ -1,8 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Cloud, Loader2, Lock, Mail, Sparkles, User } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Cloud,
+  Loader2,
+  Lock,
+  Mail,
+  Sparkles,
+  User,
+} from "lucide-react";
 import {
   Card,
   CardContent,
@@ -10,16 +20,32 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { signIn, signUp } from "@/lib/auth-client";
+import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
+import { signIn, signUp, useSession } from "@/lib/auth-client";
+import type {
+  ComputedNutritionPlan,
+  OnboardingProfileInput,
+} from "@/modules/onboarding";
 import { cn } from "@/lib/utils";
+
+export const PENDING_ONBOARDING_KEY = "eatscanai.pending-onboarding.v1";
 
 interface AuthFormProps {
   googleEnabled: boolean;
 }
 
+type AuthViewMode = "login" | "signup-test" | "signup-credentials";
+
 export function AuthForm({ googleEnabled }: AuthFormProps) {
   const router = useRouter();
-  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const { data: session } = useSession();
+
+  const [mode, setMode] = useState<AuthViewMode>("login");
+  const [pendingResult, setPendingResult] = useState<{
+    input: OnboardingProfileInput;
+    plan: ComputedNutritionPlan;
+  } | null>(null);
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -27,13 +53,50 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Si l'utilisateur est déjà connecté, renvoie directement vers le Journal
+  useEffect(() => {
+    if (session?.user?.id) {
+      router.replace("/");
+    }
+  }, [session?.user?.id, router]);
+
+  function handleOnboardingCompleted(
+    input: OnboardingProfileInput,
+    plan: ComputedNutritionPlan,
+  ) {
+    setPendingResult({ input, plan });
+    if (input.firstName?.trim() && !name.trim()) {
+      setName(input.firstName.trim());
+    }
+    try {
+      window.sessionStorage.setItem(
+        PENDING_ONBOARDING_KEY,
+        JSON.stringify({ input, plan }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    setMode("signup-credentials");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function handleEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
 
     try {
-      if (mode === "signup") {
+      if (mode === "signup-credentials") {
+        if (pendingResult) {
+          try {
+            window.sessionStorage.setItem(
+              PENDING_ONBOARDING_KEY,
+              JSON.stringify(pendingResult),
+            );
+          } catch {
+            // Ignore
+          }
+        }
         const res = await signUp.email({
           email: email.trim(),
           password,
@@ -45,7 +108,7 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
           );
           return;
         }
-        router.push("/onboarding");
+        router.replace("/");
         router.refresh();
       } else {
         const res = await signIn.email({
@@ -56,7 +119,7 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
           setError(res.error.message ?? "Email ou mot de passe incorrect.");
           return;
         }
-        router.push("/");
+        router.replace("/");
         router.refresh();
       }
     } catch {
@@ -70,6 +133,16 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
     setError(null);
     setGoogleLoading(true);
     try {
+      if (pendingResult) {
+        try {
+          window.sessionStorage.setItem(
+            PENDING_ONBOARDING_KEY,
+            JSON.stringify(pendingResult),
+          );
+        } catch {
+          // Ignore
+        }
+      }
       const res = await signIn.social({
         provider: "google",
         callbackURL: "/",
@@ -86,38 +159,80 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
     }
   }
 
+  // ÉTAPE 1 DE L'INSCRIPTION : Test morphologique & objectifs (obligatoire, sans bouton Passer)
+  if (mode === "signup-test") {
+    return (
+      <div className="mx-auto max-w-3xl space-y-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setMode("login")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Déjà un compte ? Se connecter
+          </button>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+            Inscription • 1/2 : Ton bilan personnalisé
+          </span>
+        </div>
+
+        <OnboardingWizard
+          finishLabel="Continuer vers mes identifiants"
+          onCompleteWithResult={handleOnboardingCompleted}
+        />
+      </div>
+    );
+  }
+
+  const isSignupCreds = mode === "signup-credentials";
+
   return (
-    <div className="mx-auto max-w-md space-y-6 py-4">
+    <div className="mx-auto max-w-md space-y-6 py-6">
       <div className="text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
           <Sparkles className="h-6 w-6" />
         </div>
         <h1 className="mt-3 text-2xl font-bold tracking-tight">
-          {mode === "signup" ? "Créer mon compte EatScanAI" : "Connexion"}
+          {isSignupCreds
+            ? "Finalise ton compte EatScanAI"
+            : "Bienvenue sur EatScanAI"}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Sauvegarde et synchronise automatiquement ton journal, tes plats, tes favoris, ton plan semaine et ton poids entre ton PC et ton iPhone.
+          {isSignupCreds
+            ? "Crée tes identifiants pour sauvegarder ton programme sur-mesure et synchroniser PC & iPhone."
+            : "Connecte-toi pour retrouver ton suivi, ou inscris-toi en commençant par ton bilan personnalisé."}
         </p>
       </div>
+
+      {/* Récapitulatif du test juste complété */}
+      {isSignupCreds && pendingResult && (
+        <div className="space-y-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Bilan terminé • Étape 2/2 : Identifiants
+            </span>
+            <button
+              type="button"
+              onClick={() => setMode("signup-test")}
+              className="text-[11px] font-medium text-emerald-700 underline hover:opacity-80 dark:text-emerald-400"
+            >
+              Modifier
+            </button>
+          </div>
+          <p className="font-semibold text-foreground tabular-nums">
+            Objectif calibré : {pendingResult.plan.goals.targetCalories} kcal/j
+            • P {pendingResult.plan.goals.targetProteinG}g • G{" "}
+            {pendingResult.plan.goals.targetCarbsG}g • L{" "}
+            {pendingResult.plan.goals.targetFatG}g
+          </p>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3">
           <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMode("signup");
-                setError(null);
-              }}
-              className={cn(
-                "rounded-lg py-1.5 text-xs font-semibold transition-colors",
-                mode === "signup"
-                  ? "bg-card text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Créer un compte
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -132,6 +247,21 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
               )}
             >
               Se connecter
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setMode(pendingResult ? "signup-credentials" : "signup-test");
+              }}
+              className={cn(
+                "rounded-lg py-1.5 text-xs font-semibold transition-colors",
+                isSignupCreds
+                  ? "bg-card text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              S&apos;inscrire
             </button>
           </div>
           <CardTitle className="sr-only">Authentification</CardTitle>
@@ -173,21 +303,10 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
                 />
               </svg>
             )}
-            Continuer avec Google
+            {isSignupCreds
+              ? "Créer mon compte avec Google"
+              : "Continuer avec Google"}
           </button>
-
-          {!googleEnabled && (
-            <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">
-              Pour activer le bouton Google, ajoute{" "}
-              <code className="font-mono text-foreground">GOOGLE_CLIENT_ID</code>{" "}
-              et{" "}
-              <code className="font-mono text-foreground">
-                GOOGLE_CLIENT_SECRET
-              </code>{" "}
-              dans tes variables d&apos;environnement (Vercel &amp;{" "}
-              <code className="font-mono text-foreground">.env.local</code>).
-            </p>
-          )}
 
           <div className="relative flex items-center py-1">
             <div className="flex-1 border-t border-border" />
@@ -198,7 +317,7 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
           </div>
 
           <form onSubmit={handleEmailSubmit} className="space-y-3">
-            {mode === "signup" && (
+            {isSignupCreds && (
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
                   Prénom / Pseudo
@@ -265,9 +384,25 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-50"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {mode === "signup" ? "Créer mon compte" : "Se connecter"}
+              {isSignupCreds ? "Créer mon compte" : "Se connecter"}
             </button>
           </form>
+
+          {!isSignupCreds && (
+            <div className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
+              Pas encore de compte ?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setMode("signup-test");
+                }}
+                className="font-semibold text-primary hover:underline"
+              >
+                Faire le bilan &amp; m&apos;inscrire
+              </button>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

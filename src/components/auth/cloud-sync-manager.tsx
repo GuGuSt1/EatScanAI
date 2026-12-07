@@ -8,6 +8,13 @@ import {
   setActiveStorageUser,
   writeAccountJson,
 } from "@/lib/account-storage";
+import { DEFAULT_DIET_GOALS } from "@/modules/diary";
+import type {
+  ComputedNutritionPlan,
+  OnboardingProfileInput,
+} from "@/modules/onboarding";
+
+const PENDING_ONBOARDING_KEY = "eatscanai.pending-onboarding.v1";
 
 const KEYS = {
   diary: "eatscanai.diary.v1",
@@ -95,6 +102,63 @@ export function CloudSyncManager() {
         };
 
         hydratedForUserRef.current = userId;
+
+        // Vérifie si l'utilisateur vient de terminer le test morphologique avant de créer son compte
+        let pendingOnboarding: {
+          input: OnboardingProfileInput;
+          plan: ComputedNutritionPlan;
+        } | null = null;
+        try {
+          const rawPending = window.sessionStorage.getItem(
+            PENDING_ONBOARDING_KEY,
+          );
+          if (rawPending) {
+            pendingOnboarding = JSON.parse(rawPending) as {
+              input: OnboardingProfileInput;
+              plan: ComputedNutritionPlan;
+            };
+            window.sessionStorage.removeItem(PENDING_ONBOARDING_KEY);
+          }
+        } catch {
+          pendingOnboarding = null;
+        }
+
+        if (pendingOnboarding) {
+          applyingCloudRef.current = true;
+          try {
+            const savedProfile = {
+              completed: true,
+              completedAt: new Date().toISOString(),
+              input: pendingOnboarding.input,
+              plan: pendingOnboarding.plan,
+            };
+            writeAccountJson(KEYS.profile, savedProfile);
+
+            const existingDiary = readAccountJson<{
+              entries?: unknown[];
+              waterByDate?: Record<string, number>;
+              customFoods?: unknown[];
+              goals?: Record<string, unknown>;
+            } | null>(KEYS.diary, null);
+
+            writeAccountJson(KEYS.diary, {
+              entries: existingDiary?.entries ?? [],
+              waterByDate: existingDiary?.waterByDate ?? {},
+              customFoods: existingDiary?.customFoods ?? [],
+              goals: {
+                ...DEFAULT_DIET_GOALS,
+                ...(existingDiary?.goals ?? {}),
+                ...pendingOnboarding.plan.goals,
+              },
+            });
+
+            broadcastAccountStorageRefresh();
+          } finally {
+            applyingCloudRef.current = false;
+          }
+          await pushToCloud();
+          return;
+        }
 
         if (data.state) {
           applyingCloudRef.current = true;
