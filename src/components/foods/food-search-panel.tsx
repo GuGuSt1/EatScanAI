@@ -23,7 +23,11 @@ import {
   formatLocalDateIso,
   type MealType,
 } from "@/modules/diary";
-import type { FoodItem, FoodSearchResponse } from "@/modules/foods";
+import {
+  getSmartPortionPresets,
+  type FoodItem,
+  type FoodSearchResponse,
+} from "@/modules/foods";
 import {
   NUTRIENT_CATALOG,
   getNutrientsByCategory,
@@ -543,7 +547,7 @@ export function FoodSearchPanel({
                 <input
                   type="number"
                   min={1}
-                  step={5}
+                  step={1}
                   value={quantityGrams}
                   onChange={(e) => setQuantityGrams(e.target.value)}
                   className="w-28 rounded-xl border border-border bg-background px-3 py-2 text-sm font-semibold tabular-nums outline-none focus:border-primary"
@@ -553,18 +557,17 @@ export function FoodSearchPanel({
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {[
-                  { label: `Portion (${selectedFood.defaultServingGrams}${selectedFood.baseUnit})`, val: selectedFood.defaultServingGrams },
-                  { label: `50${selectedFood.baseUnit}`, val: 50 },
-                  { label: `100${selectedFood.baseUnit}`, val: 100 },
-                  { label: `150${selectedFood.baseUnit}`, val: 150 },
-                  { label: `200${selectedFood.baseUnit}`, val: 200 },
-                ].map((preset) => (
+                {getSmartPortionPresets(selectedFood).map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
-                    onClick={() => setQuantityGrams(String(preset.val))}
-                    className="rounded-lg bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                    onClick={() => setQuantityGrams(String(preset.grams))}
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors",
+                      Number(quantityGrams) === preset.grams
+                        ? "bg-primary/15 text-primary ring-1 ring-primary/30"
+                        : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                    )}
                   >
                     {preset.label}
                   </button>

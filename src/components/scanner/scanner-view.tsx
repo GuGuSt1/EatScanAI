@@ -28,7 +28,7 @@ import {
   useDiary,
   type MealType,
 } from "@/modules/diary";
-import type { FoodItem } from "@/modules/foods";
+import { getSmartPortionPresets, type FoodItem } from "@/modules/foods";
 import { scaleNutrition, sumNutrition } from "@/modules/nutrition";
 import { compressImageToBase64 } from "@/modules/scanner/image-utils";
 import type {
@@ -355,83 +355,6 @@ export function ScannerView() {
       cancelled = true;
     };
   }, [cameraActive, handleDecodedCode]);
-
-  async function handleScanFromPhotoFile(
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    setCameraError(null);
-    setBarcodeError(null);
-    setScannedQrText(null);
-    handlingScanRef.current = false;
-
-    try {
-      // 1. Essaie jsQR sur la photo haute résolution (ultra fiable pour les QR codes)
-      const [{ default: jsQR }, bitmapUrl] = await Promise.all([
-        import("jsqr"),
-        Promise.resolve(URL.createObjectURL(file)),
-      ]);
-      try {
-        const img = new Image();
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error("Image illisible"));
-          img.src = bitmapUrl;
-        });
-        const maxDim = 1200;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const c = document.createElement("canvas");
-        c.width = Math.max(1, Math.round(img.width * scale));
-        c.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = c.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, c.width, c.height);
-          const data = ctx.getImageData(0, 0, c.width, c.height);
-          const qr = jsQR(data.data, c.width, c.height, {
-            inversionAttempts: "attemptBoth",
-          });
-          if (qr?.data) {
-            handleDecodedCode(qr.data);
-            return;
-          }
-        }
-      } finally {
-        URL.revokeObjectURL(bitmapUrl);
-      }
-
-      // 2. Fallback Html5Qrcode.scanFile pour les codes-barres 1D (EAN-13, UPC...)
-      const { Html5Qrcode } = await import("html5-qrcode");
-      const tempId = "eatscan-qr-file-temp";
-      let tempEl = document.getElementById(tempId);
-      if (!tempEl) {
-        tempEl = document.createElement("div");
-        tempEl.id = tempId;
-        tempEl.style.display = "none";
-        document.body.appendChild(tempEl);
-      }
-      const reader = new Html5Qrcode(tempId, false);
-      try {
-        const decoded = await reader.scanFile(file, false);
-        if (decoded) {
-          handleDecodedCode(decoded);
-          return;
-        }
-      } finally {
-        reader.clear();
-      }
-
-      setBarcodeError(
-        "Aucun QR code ou code-barres détecté sur cette photo. Rapproche-toi et assure-toi que le code est bien net.",
-      );
-    } catch {
-      setBarcodeError(
-        "Aucun QR code ou code-barres détecté sur cette photo. Essaie avec plus de lumière ou tape le numéro.",
-      );
-    }
-  }
 
   function startBarcodeCamera() {
     setCameraError(null);
@@ -871,27 +794,14 @@ export function ScannerView() {
               {isMobile && (
                 <div className="space-y-3">
                   {!cameraActive ? (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        onClick={startBarcodeCamera}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
-                      >
-                        <Camera className="h-4 w-4" />
-                        Scanner en direct (QR / Code-barres)
-                      </button>
-                      <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary hover:bg-primary/20">
-                        <ScanBarcode className="h-4 w-4" />
-                        Prendre une photo du code
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(e) => void handleScanFromPhotoFile(e)}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={startBarcodeCamera}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                    >
+                      <Camera className="h-4 w-4" />
+                      Scanner en direct (QR / Code-barres)
+                    </button>
                   ) : (
                     <div className="space-y-2">
                       <div className="relative overflow-hidden rounded-2xl border border-primary/40 bg-black">
@@ -1044,32 +954,37 @@ export function ScannerView() {
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    step={5}
-                    value={productGrams}
-                    onChange={(e) => setProductGrams(e.target.value)}
-                    className="w-24 rounded-xl border border-border bg-background px-3 py-2 text-sm font-bold tabular-nums outline-none focus:border-primary"
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {scannedProduct.baseUnit}
-                  </span>
-                  {[scannedProduct.defaultServingGrams, 50, 100, 150].map(
-                    (preset, idx) => (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={productGrams}
+                      onChange={(e) => setProductGrams(e.target.value)}
+                      className="w-24 rounded-xl border border-border bg-background px-3 py-2 text-sm font-bold tabular-nums outline-none focus:border-primary"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      {scannedProduct.baseUnit}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {getSmartPortionPresets(scannedProduct).map((preset) => (
                       <button
-                        key={`${preset}-${idx}`}
+                        key={preset.label}
                         type="button"
-                        onClick={() => setProductGrams(String(preset))}
-                        className="rounded-lg bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                        onClick={() => setProductGrams(String(preset.grams))}
+                        className={cn(
+                          "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                          Number(productGrams) === preset.grams
+                            ? "bg-primary/15 text-primary ring-1 ring-primary/30"
+                            : "bg-muted text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        {idx === 0
-                          ? `Portion (${preset}${scannedProduct.baseUnit})`
-                          : `${preset}${scannedProduct.baseUnit}`}
+                        {preset.label}
                       </button>
-                    ),
-                  )}
+                    ))}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-4 gap-2 rounded-xl bg-muted/50 p-3 text-center tabular-nums">
