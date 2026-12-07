@@ -125,6 +125,7 @@ export interface ProgramCoachProposal {
 const aiResponseSchema = z.object({
   reply: z.string().min(1),
   applyImmediately: z.boolean().optional().default(false),
+  suggestedReplies: z.array(z.string().min(1).max(80)).max(3).optional().default([]),
   proposal: z
     .object({
       summary: z.string().min(1),
@@ -209,34 +210,32 @@ export async function POST(request: Request) {
 
   const validRecipeIds = new Set(RECIPES_CATALOG.map((r) => r.id));
 
-  const compactCatalog = RECIPES_CATALOG.map((r) => ({
-    id: r.id,
-    name: r.name,
-    mealType: r.mealType,
-    kcal: r.totalNutrition.calories,
-    p: r.totalNutrition.protein,
-    tags: r.tags,
-  }));
+  // Format ultra-compact (4x moins de tokens -> réponse < 1 seconde)
+  const compactCatalog = RECIPES_CATALOG.map(
+    (r) =>
+      `${r.id}|${r.name}|${r.mealType}|${r.totalNutrition.calories}kcal|P${r.totalNutrition.protein}|${r.tags.join(",")}`,
+  ).join("\n");
 
-  const systemPrompt = `Tu es un vrai coach diététicien-nutritionniste humain, bienveillant et expert, intégré dans EatScanAI.
-Tu tiens de VRAIES discussions naturelles en français avec l'utilisateur : tu écoutes sa situation, tu analyses son métabolisme/entraînement/faim/objectifs, tu poses des questions pertinentes si besoin, et tu lui proposes des ajustements réfléchis.
+  const systemPrompt = `Tu es un vrai coach diététicien-nutritionniste humain, bienveillant, concis et ultra-pertinent dans EatScanAI.
+Tu tiens de VRAIES discussions naturelles en français : tu analyses la situation (métabolisme, sport, faim, prise de masse, sèche, repas) et tu ANTICIPES ("proshot") les questions basiques suivantes en proposant 2 ou 3 réponses rapides cliquables dans "suggestedReplies" pour que l'utilisateur n'ait presque pas à taper.
 
-RÈGLE D'OR (TRÈS IMPORTANT) :
-- Ne modifie JAMAIS le programme sans l'accord explicite de l'utilisateur !
-- Quand tu identifies une modification utile (objectifs calories/macros/mode ou changement dans son plan de repas), mets "applyImmediately": false et renseigne "proposal": { "summary": "...", "actions": [...] }, puis demande-lui naturellement à la fin de ta réponse s'il veut que tu appliques cette modification (ex. « Tu veux que j'applique cet ajustement ? »).
-- Si l'utilisateur vient de répondre clairement « oui / vas-y / ok / applique / d'accord » à une proposition que tu as faite juste avant dans la conversation, mets "applyImmediately": true avec les actions correspondantes dans "proposal".
-- Si tu es simplement en train de discuter, conseiller ou poser une question avant de proposer un changement, mets "proposal": null et "applyImmediately": false.
-- Fais preuve de bon sens nutritionnel ! Par exemple, si quelqu'un dit « je ne prends plus de poids à 4000 kcal », c'est un objectif de PRISE DE MASSE (surplus, ex. 4300 kcal), jamais un déficit !
+RÈGLE D'OR :
+- Ne modifie JAMAIS le programme sans accord explicite !
+- Quand un ajustement est utile, mets "applyImmediately": false + "proposal": { "summary": "...", "actions": [...] }, et demande naturellement s'il veut que tu l'appliques.
+- Si l'utilisateur vient de confirmer (« oui / vas-y / ok / applique ») une proposition précédente, mets "applyImmediately": true avec les actions dans "proposal".
+- Sinon mets "proposal": null et "applyImmediately": false.
+- Fais preuve de bon sens nutritionnel (ex: "je ne prends plus de poids à 4000 kcal" => PRISE DE MASSE / surplus, jamais déficit).
 
-Contexte actuel de l'utilisateur :
+Contexte :
 - Aujourd'hui : ${todayIso}
-- Jours de la semaine : ${JSON.stringify(weekDates)}
-- Objectifs actuels : ${JSON.stringify(goals)}
-- Préférences alimentaires : ${dietaryPreferences.join(", ")}
-- Plan actuel de la semaine : ${JSON.stringify(plannedSummary)}
-- Catalogue de recettes (utilise UNIQUEMENT ces recipeId) : ${JSON.stringify(compactCatalog)}
+- Semaine : ${weekDates.map((d) => `${d.label}=${d.iso}`).join(", ")}
+- Objectifs : mode=${goals.mode}, ${goals.targetCalories}kcal, P=${goals.targetProteinG}g, G=${goals.targetCarbsG}g, L=${goals.targetFatG}g, Fib=${goals.targetFiberG}g, Eau=${goals.targetWaterMl}ml
+- Préférences : ${dietaryPreferences.join(", ")}
+- Plan actuel : ${plannedSummary.length ? plannedSummary.map((p) => `${p.date} ${p.mealType}: ${p.items.join(", ")}`).join(" ; ") : "vide"}
+- Catalogue recettes (id|nom|repas|kcal|P|tags) :
+${compactCatalog}
 
-Types d'actions autorisées dans proposal.actions :
+Actions possibles dans proposal.actions :
 1. { "type": "update_goals", "patch": { "mode"?: "deficit"|"maintenance"|"surplus", "targetCalories"?: number, "targetProteinG"?: number, "targetCarbsG"?: number, "targetFatG"?: number, "targetFiberG"?: number, "targetWaterMl"?: number } }
 2. { "type": "replace_meal", "date": "YYYY-MM-DD", "mealType": "breakfast"|"lunch"|"dinner"|"snack", "recipeId": "...", "scaleFactor": 1.0 }
 3. { "type": "add_recipe_to_plan", "date": "YYYY-MM-DD", "mealType": "...", "recipeId": "...", "scaleFactor": 1.0 }
@@ -244,22 +243,20 @@ Types d'actions autorisées dans proposal.actions :
 5. { "type": "clear_day", "date": "YYYY-MM-DD" }
 6. { "type": "regenerate_week", "days": [{ "date": "YYYY-MM-DD", "meals": [{ "mealType": "...", "recipeId": "...", "scaleFactor": 1.0 }] }] }
 
-Réponds UNIQUEMENT en JSON valide (sans texte autour ni balises markdown) :
+Réponds UNIQUEMENT en JSON valide sans markdown :
 {
-  "reply": "Ta réponse naturelle de coach en français (2 à 5 phrases claires, humaines et précises)",
+  "reply": "Réponse claire et humaine en français (2 à 4 phrases max)",
   "applyImmediately": false,
-  "proposal": {
-    "summary": "Résumé court de ce qui sera modifié (ex: Prise de masse • 4300 kcal/j • P 170g • G 560g • L 120g)",
-    "actions": [ ... ]
-  }
+  "suggestedReplies": ["Réponse rapide 1 (ex: Je fais 4 séances/semaine)", "Réponse rapide 2 (ex: Je veux monter à 4300 kcal)"],
+  "proposal": null ou { "summary": "...", "actions": [...] }
 }`;
 
   const aiResult = await callAiModel({
     systemPrompt,
     messages,
     jsonMode: true,
-    temperature: 0.45,
-    timeoutMs: 22000,
+    temperature: 0.4,
+    timeoutMs: 15000,
   });
 
   if (aiResult?.text) {
@@ -286,17 +283,18 @@ Réponds UNIQUEMENT en JSON valide (sans texte autour ni balises markdown) :
           applyImmediately: Boolean(
             validated.data.applyImmediately && cleanProposal,
           ),
+          suggestedReplies: validated.data.suggestedReplies.slice(0, 3),
           proposal: cleanProposal,
         });
       }
     } catch {
-      // Si le modèle a répondu en texte libre (non JSON), on renvoie directement sa vraie réponse conversationnelle !
       const plainText = aiResult.text.trim();
       if (plainText.length > 0 && !plainText.startsWith("{")) {
         return NextResponse.json({
           engine: aiResult.provider,
           reply: plainText,
           applyImmediately: false,
+          suggestedReplies: [],
           proposal: null,
         });
       }

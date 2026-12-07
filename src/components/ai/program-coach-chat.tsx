@@ -31,6 +31,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   appliedLabels?: string[];
+  suggestedReplies?: string[];
   proposal?: ProgramCoachProposal | null;
   proposalStatus?: "pending" | "accepted" | "declined";
 }
@@ -340,6 +341,7 @@ export function ProgramCoachChat() {
       const data = (await res.json()) as {
         reply?: string;
         applyImmediately?: boolean;
+        suggestedReplies?: string[];
         proposal?: ProgramCoachProposal | null;
         error?: string;
       };
@@ -364,6 +366,7 @@ export function ProgramCoachChat() {
             role: "assistant",
             content: data.reply!,
             appliedLabels,
+            suggestedReplies: data.suggestedReplies ?? [],
           },
         ]);
       } else {
@@ -373,6 +376,7 @@ export function ProgramCoachChat() {
             id: crypto.randomUUID(),
             role: "assistant",
             content: data.reply!,
+            suggestedReplies: data.suggestedReplies ?? [],
             proposal: data.proposal ?? null,
             proposalStatus: data.proposal ? "pending" : undefined,
           },
@@ -529,6 +533,26 @@ export function ProgramCoachChat() {
                     ))}
                   </div>
                 )}
+
+                {/* Réponses rapides proshot sur le dernier message du Coach */}
+                {msg.role === "assistant" &&
+                  msg.id === messages[messages.length - 1]?.id &&
+                  !sending &&
+                  msg.suggestedReplies &&
+                  msg.suggestedReplies.length > 0 && (
+                    <div className="flex max-w-[95%] flex-wrap gap-1.5 pt-1">
+                      {msg.suggestedReplies.map((replyChip) => (
+                        <button
+                          key={replyChip}
+                          type="button"
+                          onClick={() => void sendMessage(replyChip)}
+                          className="rounded-xl border border-primary/25 bg-primary/5 px-2.5 py-1 text-left text-[11px] font-medium text-primary transition-colors hover:bg-primary/15"
+                        >
+                          {replyChip}
+                        </button>
+                      ))}
+                    </div>
+                  )}
               </div>
             ))}
 

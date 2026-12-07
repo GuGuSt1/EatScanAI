@@ -1,191 +1,125 @@
 import { eq, inArray } from "drizzle-orm";
-import { z } from "zod";
 import { getDb } from "@/db";
 import { recipePhotos } from "@/db/schema";
 import { callAiModel } from "@/lib/ai-client";
 
-interface CandidateImage {
-  title: string;
-  url: string;
-  width: number;
-  height: number;
-}
-
-const queriesSchema = z.object({
-  queries: z.array(z.string().min(2).max(80)).min(1).max(3),
-});
-
-const pickSchema = z.object({
-  bestIndex: z.coerce.number().int().min(-1).max(20),
-});
-
-function extractJson(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1]!.trim() : trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
-    }
-    throw new Error("Invalid JSON");
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
+  return Math.abs(h >>> 0) % 999_999;
 }
 
-async function generateSearchQueries(
+/**
+ * Construit un prompt photo culinaire précis en anglais via gemini-3.5-flash-lite (~0.6s)
+ * pour que l'image générée corresponde exactement aux ingrédients du plat.
+ */
+async function buildEnglishPhotoPrompt(
   recipeName: string,
   ingredients: string[],
-): Promise<string[]> {
+): Promise<string> {
   const aiRes = await callAiModel({
     systemPrompt:
-      "Tu es un expert culinaire. Génère des requêtes courtes en anglais (2 à 5 mots) pour trouver une vraie photo appétissante d'un plat sur Wikimedia Commons. Réponds uniquement en JSON valide.",
+      "Write a short English food photography prompt (max 25 words) describing ONLY the exact dish and its visible ingredients on a modern ceramic plate in natural daylight. No text, no watermark. Return plain text only.",
     messages: [
       {
         role: "user",
-        content: `Plat : "${recipeName}"\nIngrédients : ${ingredients.slice(0, 6).join(", ") || "non précisés"}\n\nRenvoie 2 requêtes en anglais : la 1re très précise sur le plat, la 2e un peu plus large (ex: ["grilled salmon sweet potato", "grilled salmon plate"]).\nJSON : { "queries": ["...", "..."] }`,
+        content: `Dish: "${recipeName}". Ingredients: ${ingredients.slice(0, 6).join(", ") || "none"}.`,
       },
     ],
-    jsonMode: true,
+    jsonMode: false,
     temperature: 0.2,
-    timeoutMs: 12000,
+    timeoutMs: 6000,
   });
 
-  if (aiRes?.text) {
-    try {
-      const parsed = queriesSchema.safeParse(extractJson(aiRes.text));
-      if (parsed.success && parsed.data.queries.length > 0) {
-        return parsed.data.queries;
-      }
-    } catch {
-      // Fallback sur le nom du plat
-    }
+  const clean = aiRes?.text?.trim().replace(/^["']|["']$/g, "");
+  if (clean && clean.length >= 10 && clean.length <= 240) {
+    return `appetizing editorial food photography, ${clean}, daylight, sharp focus, no text`;
   }
 
-  return [recipeName];
+  const ingText = ingredients.slice(0, 5).join(", ");
+  return `appetizing editorial food photography of ${recipeName}${ingText ? ` with ${ingText}` : ""}, served on a clean ceramic plate, natural daylight, sharp focus, no text`;
 }
 
-async function searchWikimediaFoodPhotos(
-  query: string,
-): Promise<CandidateImage[]> {
-  const searchQuery = `${query} filetype:bitmap`;
-  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchQuery)}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=960&format=json`;
+/**
+ * Génère une vraie photo culinaire IA 100% gratuite via Pollinations (modèle Flux).
+ * Retourne un dataUrl JPEG prêt à être sauvegardé définitivement en base PostgreSQL.
+ */
+async function generateWithPollinationsFlux(
+  recipeId: string,
+  prompt: string,
+): Promise<string | null> {
+  const seed = hashSeed(recipeId);
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=800&height=450&nologo=true&model=flux&seed=${seed}`;
 
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": "EatScanAI/1.0 (https://eatscan.ai)" },
-      signal: AbortSignal.timeout(10000),
+      headers: { "User-Agent": "EatScanAI/1.0" },
+      signal: AbortSignal.timeout(18000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
+
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("image/")) return null;
+
+    const arrayBuf = await res.arrayBuffer();
+    if (arrayBuf.byteLength < 4000) return null;
+
+    const base64 = Buffer.from(arrayBuf).toString("base64");
+    const mime = contentType.split(";")[0]?.trim() || "image/jpeg";
+    return `data:${mime};base64,${base64}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Secours gratuit Wikimedia Commons si Pollinations est momentanément surchargé.
+ */
+async function searchWikimediaFallback(query: string): Promise<string | null> {
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${query} food filetype:bitmap`)}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=800&format=json`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "EatScanAI/1.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
 
     const data = (await res.json()) as {
       query?: {
         pages?: Record<
           string,
           {
-            title?: string;
             imageinfo?: Array<{
               url?: string;
               thumburl?: string;
               mime?: string;
               width?: number;
-              height?: number;
             }>;
           }
         >;
       };
     };
 
-    const pages = Object.values(data.query?.pages ?? {});
-    const results: CandidateImage[] = [];
-
-    for (const page of pages) {
+    for (const page of Object.values(data.query?.pages ?? {})) {
       const info = page.imageinfo?.[0];
       if (!info) continue;
-      const mime = info.mime ?? "";
       if (
-        mime !== "image/jpeg" &&
-        mime !== "image/png" &&
-        mime !== "image/webp"
+        (info.mime === "image/jpeg" ||
+          info.mime === "image/png" ||
+          info.mime === "image/webp") &&
+        (info.width ?? 0) >= 400
       ) {
-        continue;
+        return info.thumburl || info.url || null;
       }
-      const w = info.width ?? 0;
-      const h = info.height ?? 0;
-      if (w < 400 || h < 250) continue;
-
-      const cleanTitle = (page.title ?? "").replace(/^File:/i, "");
-      // Évite les icônes, logos, cartes, schémas
-      if (/\b(logo|icon|map|diagram|flag|chart|svg)\b/i.test(cleanTitle)) {
-        continue;
-      }
-
-      const imageUrl = info.thumburl || info.url;
-      if (!imageUrl) continue;
-
-      results.push({
-        title: cleanTitle,
-        url: imageUrl,
-        width: w,
-        height: h,
-      });
     }
-
-    return results;
+    return null;
   } catch {
-    return [];
+    return null;
   }
-}
-
-async function pickBestCandidateWithAi(
-  recipeName: string,
-  ingredients: string[],
-  candidates: CandidateImage[],
-): Promise<CandidateImage | null> {
-  if (candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0]!;
-
-  const listText = candidates
-    .map((c, idx) => `${idx}: ${c.title} (${c.width}x${c.height})`)
-    .join("\n");
-
-  const aiRes = await callAiModel({
-    systemPrompt:
-      "Tu choisis la meilleure photo culinaire correspondant à un plat parmi une liste de fichiers Wikimedia Commons. Privilégie un plat cuisiné/dressé correspondant aux ingrédients principaux, format paysage si possible. Réponds uniquement en JSON valide.",
-    messages: [
-      {
-        role: "user",
-        content: `Plat recherché : "${recipeName}"\nIngrédients : ${ingredients.slice(0, 8).join(", ")}\n\nCandidats :\n${listText}\n\nRenvoie l'index (0 à ${candidates.length - 1}) de la photo la plus fidèle au plat (ou -1 si aucune ne correspond vraiment).\nJSON : { "bestIndex": 0 }`,
-      },
-    ],
-    jsonMode: true,
-    temperature: 0.1,
-    timeoutMs: 12000,
-  });
-
-  if (aiRes?.text) {
-    try {
-      const parsed = pickSchema.safeParse(extractJson(aiRes.text));
-      if (
-        parsed.success &&
-        parsed.data.bestIndex >= 0 &&
-        parsed.data.bestIndex < candidates.length
-      ) {
-        return candidates[parsed.data.bestIndex]!;
-      }
-      if (parsed.success && parsed.data.bestIndex === -1) {
-        return null;
-      }
-    } catch {
-      // Fallback sur le premier candidat paysage
-    }
-  }
-
-  return (
-    candidates.find((c) => c.width >= c.height) ?? candidates[0] ?? null
-  );
 }
 
 /**
@@ -215,19 +149,17 @@ export async function getStoredRecipePhotos(
   }
 }
 
-// Verrou anti-doublon pour éviter 2 recherches simultanées sur le même plat
 const inFlightSearches = new Map<
   string,
   Promise<{ imageUrl: string; cached: boolean } | null>
 >();
 
 /**
- * Pipeline gratuit IA textuelle + Wikimedia Commons + stockage permanent PostgreSQL :
- * 1. Retourne immédiatement l'URL si déjà stockée dans `recipe_photos`.
- * 2. Sinon, Gemini 3.5 Flash génère les meilleurs mots-clés culinaires.
- * 3. Recherche des vraies photos libres sur Wikimedia Commons.
- * 4. Gemini 3.5 Flash sélectionne la photo qui correspond le mieux au plat.
- * 5. Sauvegarde le lien définitivement en base PostgreSQL.
+ * Pipeline photo IA rapide & 100% gratuit :
+ * 1. Retourne immédiatement l'image depuis PostgreSQL `recipe_photos` si déjà générée (0 ms).
+ * 2. Génère un prompt fidèle en anglais avec Gemini 3.5 Flash-Lite (~0.6s).
+ * 3. Génère la photo exacte du plat avec Pollinations Flux (~4s, 100% gratuit, sans clé).
+ * 4. Sauvegarde définitivement l'image en base PostgreSQL (plus jamais régénérée).
  */
 export async function findAndStoreRecipePhoto(params: {
   recipeId: string;
@@ -253,52 +185,35 @@ export async function findAndStoreRecipePhoto(params: {
         return { imageUrl: row.imageDataUrl, cached: true };
       }
     } catch {
-      // Continue même si la table n'est pas encore prête
+      // Continue
     }
 
-    // 2. Mots-clés culinaires générés par IA textuelle
-    const queries = await generateSearchQueries(recipeName, ingredients);
+    // 2. Prompt fidèle + génération IA Pollinations Flux (gratuit)
+    const prompt = await buildEnglishPhotoPrompt(recipeName, ingredients);
+    let imageUrl = await generateWithPollinationsFlux(recipeId, prompt);
 
-    // 3. Recherche réelle sur Wikimedia Commons (dédoublonnée par URL)
-    const seenUrls = new Set<string>();
-    const allCandidates: CandidateImage[] = [];
-
-    for (const q of queries) {
-      const found = await searchWikimediaFoodPhotos(q);
-      for (const item of found) {
-        if (!seenUrls.has(item.url)) {
-          seenUrls.add(item.url);
-          allCandidates.push(item);
-        }
-      }
-      if (allCandidates.length >= 10) break;
+    // 3. Fallback Wikimedia si Pollinations est momentanément indisponible
+    if (!imageUrl) {
+      imageUrl = await searchWikimediaFallback(recipeName);
     }
 
-    if (allCandidates.length === 0) return null;
+    if (!imageUrl) return null;
 
-    // 4. Sélection de la photo la plus fidèle par IA textuelle
-    const best =
-      (await pickBestCandidateWithAi(
-        recipeName,
-        ingredients,
-        allCandidates.slice(0, 12),
-      )) ?? allCandidates[0]!;
-
-    // 5. Sauvegarde permanente en base PostgreSQL
+    // 4. Stockage permanent en base PostgreSQL
     try {
       const db = getDb();
       await db
         .insert(recipePhotos)
         .values({
           recipeId,
-          imageDataUrl: best.url,
+          imageDataUrl: imageUrl,
         })
         .onConflictDoNothing();
     } catch {
-      // Retourne tout de même l'URL trouvée
+      // Retourne tout de même l'image générée
     }
 
-    return { imageUrl: best.url, cached: false };
+    return { imageUrl, cached: false };
   })().finally(() => {
     inFlightSearches.delete(recipeId);
   });

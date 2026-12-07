@@ -108,9 +108,9 @@ export async function callAiModel(
 ): Promise<CallAiResult | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
-  // 1. Google Gemini API (modèles actifs 3.5)
+  // 1. Google Gemini API — gemini-3.5-flash-lite en priorité (~0.9s, 13x plus rapide que 3.5-flash)
   if (apiKey) {
-    const models = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
+    const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
     for (const model of models) {
       try {
         const text = await callGoogleGenerateContent(
