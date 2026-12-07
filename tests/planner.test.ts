@@ -8,7 +8,7 @@ import {
   getWeekStartMonday,
   type PlannedItem,
 } from "@/modules/planner";
-import { scaleNutrition } from "@/modules/nutrition";
+import { scaleNutrition, sumNutrition } from "@/modules/nutrition";
 
 describe("Module Planner — Plan de la semaine", () => {
   it("calcule le lundi de la semaine quelle que soit la date (y compris dimanche)", () => {
@@ -141,5 +141,16 @@ describe("Module Planner — Plan de la semaine", () => {
     const txt = formatShoppingListText(groups);
     expect(txt).toContain(first.food.name);
     expect(txt).toContain("250");
+  });
+
+  it("calibre le modèle de régime sur l'objectif calorique de la journée (±5%)", () => {
+    for (const target of [1500, 2400, 3800]) {
+      const template = buildBalancedDietDayTemplate(target);
+      const totalKcal = sumNutrition(
+        template.map((e) => scaleNutrition(e.food.nutritionPer100g, e.quantityGrams)),
+      ).calories;
+      expect(totalKcal).toBeGreaterThanOrEqual(target * 0.95);
+      expect(totalKcal).toBeLessThanOrEqual(target * 1.05);
+    }
   });
 });

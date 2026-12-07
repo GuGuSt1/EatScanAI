@@ -231,11 +231,12 @@ export function useWeeklyPlan() {
   );
 
   /**
-   * Remplit une journée (ou toute la semaine) avec le modèle de régime équilibré.
+   * Remplit une journée (ou toute la semaine) avec le modèle de régime équilibré
+   * calibré automatiquement sur l'objectif calorique de l'utilisateur.
    */
   const applyStarterTemplate = useCallback(
     (dates: string[]) => {
-      const template = buildBalancedDietDayTemplate();
+      const template = buildBalancedDietDayTemplate(goals.targetCalories);
       updateItems((prev) => {
         const additions: PlannedItem[] = [];
         for (const date of dates) {
@@ -259,7 +260,7 @@ export function useWeeklyPlan() {
         return [...prev, ...additions];
       });
     },
-    [updateItems],
+    [goals.targetCalories, updateItems],
   );
 
   const clearDayPlan = useCallback(
