@@ -409,7 +409,7 @@ export function ProgramCoachChat() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-lg transition-transform hover:scale-105 hover:opacity-95 md:bottom-6 md:right-6"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 z-40 inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-lg transition-transform hover:scale-105 hover:opacity-95 md:bottom-6 md:right-6"
           aria-label="Ouvrir le Coach Programme IA"
         >
           <Sparkles className="h-4 w-4" />
@@ -418,7 +418,7 @@ export function ProgramCoachChat() {
       )}
 
       {open && (
-        <div className="fixed bottom-20 right-4 z-50 flex h-[540px] max-h-[78vh] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl md:bottom-6 md:right-6">
+        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 z-50 flex h-[540px] max-h-[72vh] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl md:bottom-6 md:right-6 md:max-h-[78vh]">
           {/* En-tête */}
           <div className="flex items-center justify-between gap-2 border-b border-border bg-primary/5 px-4 py-3">
             <div className="flex items-center gap-2.5">
