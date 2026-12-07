@@ -6,7 +6,16 @@ import * as schema from "@/db/schema";
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
+export function isGoogleAuthConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_CLIENT_SECRET?.trim(),
+  );
+}
+
 function createAuth() {
+  const googleConfigured = isGoogleAuthConfigured();
+
   return betterAuth({
     database: drizzleAdapter(getDb(), {
       provider: "pg",
@@ -21,6 +30,16 @@ function createAuth() {
       enabled: true,
       minPasswordLength: 8,
     },
+    ...(googleConfigured
+      ? {
+          socialProviders: {
+            google: {
+              clientId: process.env.GOOGLE_CLIENT_ID!.trim(),
+              clientSecret: process.env.GOOGLE_CLIENT_SECRET!.trim(),
+            },
+          },
+        }
+      : {}),
     plugins: [nextCookies()],
   });
 }

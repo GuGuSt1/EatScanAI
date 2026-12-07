@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  BookmarkCheck,
   BookmarkPlus,
   CalendarClock,
   CheckCircle2,
@@ -179,6 +180,7 @@ export function RecipesView() {
           FAVORITES_STORAGE_KEY,
           JSON.stringify(next),
         );
+        window.dispatchEvent(new Event("eatscanai-favorites-updated"));
       } catch {
         // Ignore quota
       }
@@ -297,7 +299,21 @@ export function RecipesView() {
     setBuilderOpen(true);
   }
 
+  const savedRecipeNames = useMemo(
+    () => new Set(recipes.map((r) => r.name.trim().toLowerCase())),
+    [recipes],
+  );
+
   function handleSaveCatalogToMyRecipes(recipe: CatalogRecipe) {
+    const normalizedName = recipe.name.trim().toLowerCase();
+    const existing = recipes.find(
+      (r) => r.name.trim().toLowerCase() === normalizedName,
+    );
+    if (existing) {
+      deleteRecipe(existing.id);
+      notify(`"${recipe.name}" retiré de Mes plats.`);
+      return;
+    }
     saveRecipe({
       name: recipe.name,
       description: recipe.description,
@@ -397,6 +413,7 @@ export function RecipesView() {
     const isExpanded = Boolean(expandedIds[expandKey]);
     const photoSrc = generatedPhotos[recipe.id] ?? recipe.imageUrl;
     const isFav = favoriteIds.includes(recipe.id);
+    const isSaved = savedRecipeNames.has(recipe.name.trim().toLowerCase());
     const badge = MEAL_BADGE_META[recipe.mealType];
 
     return (
@@ -532,10 +549,24 @@ export function RecipesView() {
               <button
                 type="button"
                 onClick={() => handleSaveCatalogToMyRecipes(recipe)}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  isSaved
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "border-border bg-background text-foreground hover:bg-muted",
+                )}
               >
-                <BookmarkPlus className="h-3.5 w-3.5" />
-                Enregistrer
+                {isSaved ? (
+                  <>
+                    <BookmarkCheck className="h-3.5 w-3.5" />
+                    Enregistré
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    Enregistrer
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -559,6 +590,7 @@ export function RecipesView() {
     const expandKey = `catalog:${recipe.id}`;
     const isExpanded = Boolean(expandedIds[expandKey]);
     const isFav = favoriteIds.includes(recipe.id);
+    const isSaved = savedRecipeNames.has(recipe.name.trim().toLowerCase());
     const badge = MEAL_BADGE_META[recipe.mealType];
 
     return (
@@ -668,10 +700,28 @@ export function RecipesView() {
               <button
                 type="button"
                 onClick={() => handleSaveCatalogToMyRecipes(recipe)}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                aria-label={
+                  isSaved
+                    ? "Déjà enregistré dans Mes plats"
+                    : "Enregistrer dans Mes plats"
+                }
+                title={
+                  isSaved
+                    ? "Enregistré dans Mes plats"
+                    : "Enregistrer dans Mes plats"
+                }
+                className={cn(
+                  "inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
+                  isSaved
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
               >
-                <BookmarkPlus className="h-3.5 w-3.5" />
-                Sauver
+                {isSaved ? (
+                  <BookmarkCheck className="h-3.5 w-3.5" />
+                ) : (
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                )}
               </button>
               <button
                 type="button"

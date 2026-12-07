@@ -13,7 +13,7 @@ export function OnboardingGate() {
   const pathname = usePathname();
   const { needsOnboarding } = useOnboardingProfile();
 
-  if (!needsOnboarding || pathname === "/onboarding") {
+  if (!needsOnboarding || pathname === "/onboarding" || pathname === "/login") {
     return null;
   }
 

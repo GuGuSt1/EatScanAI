@@ -238,6 +238,7 @@ export function useDiary() {
     todayIso,
     suggestedMeal,
     entries: state.entries,
+    waterByDate: state.waterByDate,
     customFoods: state.customFoods,
     goals: state.goals,
     getDayEntries,

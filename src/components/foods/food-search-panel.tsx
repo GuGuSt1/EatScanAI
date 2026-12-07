@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Globe,
+  Heart,
   Leaf,
   Loader2,
   Plus,
@@ -27,10 +28,22 @@ import {
   getNutrientsByCategory,
   scaleNutrition,
 } from "@/modules/nutrition";
-import { useRecipes } from "@/modules/recipes";
+import {
+  RECIPES_CATALOG,
+  recipeToFoodItem,
+  useRecipes,
+} from "@/modules/recipes";
 import { cn } from "@/lib/utils";
 
-type SourceFilter = "all" | "ciqual" | "fastfood" | "openfoodfacts" | "custom";
+type SourceFilter =
+  | "all"
+  | "favorites"
+  | "ciqual"
+  | "fastfood"
+  | "openfoodfacts"
+  | "custom";
+
+const FAVORITES_STORAGE_KEY = "eatscanai.favorite-recipes.v1";
 
 interface FoodSearchPanelProps {
   defaultDate?: string;
@@ -52,7 +65,7 @@ interface FoodSearchPanelProps {
   excludeRecipes?: boolean;
 }
 
-const SOURCE_LABELS: Record<SourceFilter, string> = {
+const SOURCE_LABELS: Record<Exclude<SourceFilter, "favorites">, string> = {
   all: "Tout",
   ciqual: "Aliments bruts",
   fastfood: "Fast-food & Resto",
@@ -72,11 +85,35 @@ export function FoodSearchPanel({
   excludeRecipes = false,
 }: FoodSearchPanelProps) {
   const { recipeFoods } = useRecipes();
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [apiResults, setApiResults] = useState<FoodItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [offStatus, setOffStatus] = useState<"ok" | "skipped" | "error">("skipped");
+
+  useEffect(() => {
+    const syncFavs = () => {
+      try {
+        const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+        if (!raw) {
+          setFavoriteIds([]);
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setFavoriteIds(parsed as string[]);
+      } catch {
+        setFavoriteIds([]);
+      }
+    };
+    syncFavs();
+    window.addEventListener("storage", syncFavs);
+    window.addEventListener("eatscanai-favorites-updated", syncFavs);
+    return () => {
+      window.removeEventListener("storage", syncFavs);
+      window.removeEventListener("eatscanai-favorites-updated", syncFavs);
+    };
+  }, []);
 
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [quantityGrams, setQuantityGrams] = useState<string>("100");
@@ -87,7 +124,7 @@ export function FoodSearchPanel({
   const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (sourceFilter === "custom") {
+    if (sourceFilter === "custom" || sourceFilter === "favorites") {
       return;
     }
 
@@ -122,7 +159,26 @@ export function FoodSearchPanel({
     };
   }, [query, sourceFilter]);
 
-  const isLoading = sourceFilter !== "custom" && loading;
+  const isLoading =
+    sourceFilter !== "custom" && sourceFilter !== "favorites" && loading;
+
+  const favoriteRecipeFoods = useMemo(() => {
+    if (excludeRecipes || favoriteIds.length === 0) return [];
+    const favSet = new Set(favoriteIds);
+    return RECIPES_CATALOG.filter((r) => favSet.has(r.id)).map((r) => ({
+      ...recipeToFoodItem(r),
+      id: `fav:${r.id}`,
+      brand: "Plat favori",
+    }));
+  }, [excludeRecipes, favoriteIds]);
+
+  const filteredFavorites = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return favoriteRecipeFoods;
+    return favoriteRecipeFoods.filter((f) =>
+      f.name.toLowerCase().includes(q),
+    );
+  }, [favoriteRecipeFoods, query]);
 
   const filteredCustomFoods = useMemo(() => {
     if (sourceFilter !== "all" && sourceFilter !== "custom") return [];
@@ -139,9 +195,10 @@ export function FoodSearchPanel({
   }, [customFoods, recipeFoods, excludeRecipes, query, sourceFilter]);
 
   const displayedResults = useMemo(() => {
+    if (sourceFilter === "favorites") return filteredFavorites;
     if (sourceFilter === "custom") return filteredCustomFoods;
     return [...filteredCustomFoods, ...apiResults];
-  }, [filteredCustomFoods, apiResults, sourceFilter]);
+  }, [filteredFavorites, filteredCustomFoods, apiResults, sourceFilter]);
 
   const parsedQty = Number.parseFloat(quantityGrams);
   const validQty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0;
@@ -256,7 +313,31 @@ export function FoodSearchPanel({
       {/* Filtres de source */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(SOURCE_LABELS) as SourceFilter[]).map((key) => (
+          {!excludeRecipes && (
+            <button
+              type="button"
+              onClick={() => setSourceFilter("favorites")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                sourceFilter === "favorites"
+                  ? "bg-rose-500 text-white"
+                  : "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-400",
+              )}
+            >
+              <Heart
+                className={cn(
+                  "h-3 w-3",
+                  sourceFilter === "favorites" && "fill-current",
+                )}
+              />
+              Favoris ({favoriteRecipeFoods.length})
+            </button>
+          )}
+          {(
+            Object.keys(SOURCE_LABELS) as Array<
+              Exclude<SourceFilter, "favorites">
+            >
+          ).map((key) => (
             <button
               key={key}
               type="button"
@@ -274,11 +355,13 @@ export function FoodSearchPanel({
         </div>
 
         <span className="text-xs text-muted-foreground">
-          {query.trim().length < 2 && sourceFilter !== "custom"
-            ? "Tape 2+ lettres pour chercher aussi dans 3M+ produits Open Food Facts"
-            : offStatus === "error"
-              ? "Hors-ligne : catalogue Ciqual local affiché"
-              : `${displayedResults.length} résultat(s)`}
+          {sourceFilter === "favorites"
+            ? `${displayedResults.length} plat(s) favori(s)`
+            : query.trim().length < 2 && sourceFilter !== "custom"
+              ? "Tape 2+ lettres pour chercher aussi dans 3M+ produits Open Food Facts"
+              : offStatus === "error"
+                ? "Hors-ligne : catalogue Ciqual local affiché"
+                : `${displayedResults.length} résultat(s)`}
         </span>
       </div>
 
@@ -347,7 +430,12 @@ export function FoodSearchPanel({
                         </span>
                       )}
                       {food.source === "custom" &&
-                        (food.id.startsWith("recipe:") ? (
+                        (food.id.startsWith("fav:") ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                            <Heart className="h-2.5 w-2.5 fill-current" />
+                            Favori
+                          </span>
+                        ) : food.id.startsWith("recipe:") ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
                             <ChefHat className="h-2.5 w-2.5" />
                             Plat maison
