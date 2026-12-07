@@ -49,6 +49,8 @@ interface BarcodeDetectorLike {
   ) => Promise<Array<{ rawValue?: string }>>;
 }
 
+const CAMERA_AUTO_KEY = "eatscanai.scanner.camera_auto.v1";
+
 /**
  * Extrait un code-barres EAN/UPC (8 à 14 chiffres) depuis un scan brut
  * ou un QR code GS1 Digital Link / URL Open Food Facts.
@@ -368,8 +370,46 @@ export function ScannerView() {
       );
       return;
     }
+    try {
+      window.localStorage.setItem(CAMERA_AUTO_KEY, "1");
+    } catch {
+      // Ignore
+    }
     setCameraActive(true);
   }
+
+  function handleManualCloseCamera() {
+    try {
+      window.localStorage.setItem(CAMERA_AUTO_KEY, "0");
+    } catch {
+      // Ignore
+    }
+    stopCamera();
+  }
+
+  // Réouvre automatiquement la caméra sur mobile dès qu'elle a déjà été activée une fois
+  useEffect(() => {
+    if (!isMobile || activeTab !== "barcode" || cameraActive || scannedProduct) {
+      return;
+    }
+    let cancelled = false;
+    async function autoStartIfEnabled() {
+      try {
+        const remembered = window.localStorage.getItem(CAMERA_AUTO_KEY);
+        if (remembered !== "1") return;
+        await Promise.resolve();
+        if (!cancelled) {
+          setCameraActive(true);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    void autoStartIfEnabled();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMobile, activeTab, cameraActive, scannedProduct]);
 
   async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -823,7 +863,7 @@ export function ScannerView() {
                       </div>
                       <button
                         type="button"
-                        onClick={stopCamera}
+                        onClick={handleManualCloseCamera}
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted"
                       >
                         <VideoOff className="h-3.5 w-3.5" />
