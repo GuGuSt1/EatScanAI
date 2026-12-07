@@ -10,8 +10,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ChefHat,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Globe,
   Heart,
@@ -128,7 +126,7 @@ export function RecipesView() {
   );
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [showAllCatalog, setShowAllCatalog] = useState(false);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [detailRecipe, setDetailRecipe] = useState<CatalogRecipe | null>(null);
 
   // État du créateur / éditeur de plat
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -185,10 +183,6 @@ export function RecipesView() {
   function notify(msg: string) {
     setToast(msg);
     setTimeout(() => setToast(null), 2800);
-  }
-
-  function toggleExpanded(id: string) {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
   function toggleFavorite(recipeId: string, recipeName: string) {
@@ -559,8 +553,7 @@ export function RecipesView() {
    * Carte éditoriale avec photo culinaire pour les "Idées du jour".
    */
   function renderDailyHeroCard(recipe: CatalogRecipe) {
-    const expandKey = `daily:${recipe.id}`;
-    const isExpanded = Boolean(expandedIds[expandKey]);
+    const cardKey = `daily:${recipe.id}`;
     const photoSrc = generatedPhotos[recipe.id] ?? recipe.imageUrl;
     const isFav = favoriteIds.includes(recipe.id);
     const isSaved = savedRecipeNames.has(recipe.name.trim().toLowerCase());
@@ -568,7 +561,7 @@ export function RecipesView() {
 
     return (
       <article
-        key={expandKey}
+        key={cardKey}
         className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xs transition-all hover:border-primary/40 hover:shadow-md"
       >
         {/* Bandeau Photo culinaire */}
@@ -665,48 +658,17 @@ export function RecipesView() {
                 Lip. {recipe.totalNutrition.fat}g
               </span>
             </div>
-
-            {isExpanded && (
-              <div className="space-y-2.5 rounded-xl bg-muted/50 p-3 text-xs">
-                <div className="space-y-1">
-                  <p className="font-semibold text-foreground">Ingrédients :</p>
-                  {recipe.ingredients.map((ing) => (
-                    <div
-                      key={ing.id}
-                      className="flex items-center justify-between text-muted-foreground"
-                    >
-                      <span className="truncate pr-2">{ing.food.name}</span>
-                      <span className="shrink-0 tabular-nums font-medium text-foreground">
-                        {ing.quantityGrams} {ing.food.baseUnit}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="space-y-1 border-t border-border/60 pt-2">
-                  <p className="font-semibold text-foreground">Préparation :</p>
-                  <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
-                    {recipe.steps.map((step) => (
-                      <li key={step}>{step}</li>
-                    ))}
-                  </ol>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Barre d'actions compacte */}
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
             <button
               type="button"
-              onClick={() => toggleExpanded(expandKey)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              onClick={() => setDetailRecipe(recipe)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              {isExpanded ? "Masquer" : "Recette"}
-              {isExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
+              <ChefHat className="h-3.5 w-3.5 text-primary" />
+              Recette
             </button>
 
             <div className="flex items-center gap-1.5">
@@ -751,14 +713,13 @@ export function RecipesView() {
    * Carte compacte pour la bibliothèque complète (44 recettes).
    */
   function renderCatalogCard(recipe: CatalogRecipe) {
-    const expandKey = `catalog:${recipe.id}`;
-    const isExpanded = Boolean(expandedIds[expandKey]);
+    const cardKey = `catalog:${recipe.id}`;
     const isFav = favoriteIds.includes(recipe.id);
     const isSaved = savedRecipeNames.has(recipe.name.trim().toLowerCase());
     const badge = MEAL_BADGE_META[recipe.mealType];
 
     return (
-      <Card key={expandKey} className="flex flex-col justify-between">
+      <Card key={cardKey} className="flex flex-col justify-between">
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -827,45 +788,14 @@ export function RecipesView() {
             ))}
           </div>
 
-          {isExpanded && (
-            <div className="space-y-2 rounded-xl bg-muted/40 p-3 text-xs">
-              <div className="space-y-1">
-                <p className="font-semibold text-foreground">Ingrédients :</p>
-                {recipe.ingredients.map((ing) => (
-                  <div
-                    key={ing.id}
-                    className="flex items-center justify-between text-muted-foreground"
-                  >
-                    <span className="truncate pr-2">{ing.food.name}</span>
-                    <span className="shrink-0 tabular-nums font-medium text-foreground">
-                      {ing.quantityGrams} {ing.food.baseUnit}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-1 border-t border-border/60 pt-2">
-                <p className="font-semibold text-foreground">Préparation :</p>
-                <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
-                  {recipe.steps.map((step) => (
-                    <li key={step}>{step}</li>
-                  ))}
-                </ol>
-              </div>
-            </div>
-          )}
-
           <div className="flex items-center justify-between gap-1.5 pt-1">
             <button
               type="button"
-              onClick={() => toggleExpanded(expandKey)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              onClick={() => setDetailRecipe(recipe)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              {isExpanded ? "Masquer" : "Recette"}
-              {isExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
+              <ChefHat className="h-3.5 w-3.5 text-primary" />
+              Recette
             </button>
 
             <div className="flex items-center gap-1.5">
@@ -1689,6 +1619,231 @@ export function RecipesView() {
           </div>
         </div>
       )}
+
+      {/* Popup détail complet d'une recette */}
+      {detailRecipe && (() => {
+        const badge = MEAL_BADGE_META[detailRecipe.mealType];
+        const photoSrc =
+          generatedPhotos[detailRecipe.id] ?? detailRecipe.imageUrl;
+        const isFav = favoriteIds.includes(detailRecipe.id);
+        const isSaved = savedRecipeNames.has(
+          detailRecipe.name.trim().toLowerCase(),
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onClick={() => setDetailRecipe(null)}
+          >
+            <div
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Photo en-tête */}
+              <div className="relative h-52 w-full overflow-hidden bg-muted sm:h-60">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={photoSrc}
+                  alt={detailRecipe.name}
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/15" />
+
+                <div className="absolute inset-x-4 top-4 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-xs",
+                        badge.badgeClass,
+                      )}
+                    >
+                      {badge.label}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-xs">
+                      <Clock className="h-3 w-3" />
+                      {detailRecipe.prepMinutes} min
+                    </span>
+                    {detailRecipe.isCommunity && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-0.5 text-xs font-medium text-white backdrop-blur-xs">
+                        <Globe className="h-3 w-3" />
+                        {detailRecipe.authorName ?? "Communauté"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleFavorite(detailRecipe.id, detailRecipe.name)
+                      }
+                      aria-label={
+                        isFav ? "Retirer des favoris" : "Ajouter aux favoris"
+                      }
+                      className={cn(
+                        "inline-flex h-8 w-8 items-center justify-center rounded-full shadow-xs backdrop-blur-xs transition-transform hover:scale-105",
+                        isFav
+                          ? "bg-rose-500 text-white"
+                          : "bg-white/90 text-slate-700 hover:bg-white",
+                      )}
+                    >
+                      <Heart
+                        className={cn("h-4 w-4", isFav && "fill-current")}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailRecipe(null)}
+                      aria-label="Fermer"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs hover:bg-black/75"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="absolute inset-x-4 bottom-4 flex items-end justify-between gap-3">
+                  <h2 className="text-xl font-bold leading-tight text-white drop-shadow-xs">
+                    {detailRecipe.name}
+                  </h2>
+                  <span className="shrink-0 rounded-xl bg-white/95 px-2.5 py-1 tabular-nums text-xs font-extrabold text-slate-900 shadow-xs">
+                    {detailRecipe.totalNutrition.calories} kcal
+                  </span>
+                </div>
+              </div>
+
+              {/* Corps de la popup */}
+              <div className="space-y-5 p-5">
+                {detailRecipe.description && (
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {detailRecipe.description}
+                  </p>
+                )}
+
+                {/* Synthèse macros */}
+                <div className="grid grid-cols-4 gap-2 rounded-xl border border-border bg-muted/40 p-3 text-center tabular-nums">
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Protéines</p>
+                    <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      {detailRecipe.totalNutrition.protein} g
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Glucides</p>
+                    <p className="text-sm font-bold text-sky-600 dark:text-sky-400">
+                      {detailRecipe.totalNutrition.carbs} g
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Lipides</p>
+                    <p className="text-sm font-bold text-amber-600 dark:text-amber-400">
+                      {detailRecipe.totalNutrition.fat} g
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Fibres</p>
+                    <p className="text-sm font-bold text-foreground">
+                      {detailRecipe.totalNutrition.fiber} g
+                    </p>
+                  </div>
+                </div>
+
+                {detailRecipe.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {detailRecipe.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Ingrédients */}
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold text-foreground">
+                    Ingrédients ({detailRecipe.ingredients.length})
+                  </h3>
+                  <ul className="divide-y divide-border/70 rounded-xl border border-border bg-background px-3.5 py-1">
+                    {detailRecipe.ingredients.map((ing) => (
+                      <li
+                        key={ing.id}
+                        className="flex items-center justify-between gap-3 py-2 text-xs"
+                      >
+                        <span className="text-foreground">{ing.food.name}</span>
+                        <span className="shrink-0 tabular-nums font-semibold text-primary">
+                          {ing.quantityGrams} {ing.food.baseUnit}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Étapes de préparation */}
+                {detailRecipe.steps.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-foreground">
+                      Préparation
+                    </h3>
+                    <ol className="space-y-2">
+                      {detailRecipe.steps.map((step, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2.5 rounded-xl bg-muted/40 p-3 text-xs leading-relaxed text-foreground"
+                        >
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+                            {idx + 1}
+                          </span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+
+                {/* Actions */}
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveCatalogToMyRecipes(detailRecipe)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors",
+                      isSaved
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                        : "border-border bg-background text-foreground hover:bg-muted",
+                    )}
+                  >
+                    {isSaved ? (
+                      <>
+                        <BookmarkCheck className="h-4 w-4" />
+                        Enregistré
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus className="h-4 w-4" />
+                        Enregistrer
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleQuickAddCatalogToDiary(detailRecipe);
+                      setDetailRecipe(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-90"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Ajouter au Journal
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
