@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildBalancedDietDayTemplate,
+  buildWeeklyShoppingList,
   computeWeekProgress,
+  formatShoppingListText,
   getWeekDays,
   getWeekStartMonday,
   type PlannedItem,
@@ -71,5 +73,73 @@ describe("Module Planner — Plan de la semaine", () => {
       planned[0]!.plannedNutrition.calories +
         planned[1]!.plannedNutrition.calories,
     );
+  });
+
+  it("agrège les doublons de la semaine dans la liste de courses par rayon", () => {
+    const template = buildBalancedDietDayTemplate();
+    const first = template[0]!;
+    const second = template[1]!;
+
+    const planned: PlannedItem[] = [
+      {
+        id: "1",
+        date: "2026-12-07",
+        mealType: "breakfast",
+        food: first.food,
+        quantityGrams: 100,
+        plannedNutrition: scaleNutrition(first.food.nutritionPer100g, 100),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+      {
+        id: "2",
+        date: "2026-12-08",
+        mealType: "breakfast",
+        food: first.food,
+        quantityGrams: 150,
+        plannedNutrition: scaleNutrition(first.food.nutritionPer100g, 150),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+      {
+        id: "3",
+        date: "2026-12-09",
+        mealType: "lunch",
+        food: second.food,
+        quantityGrams: 80,
+        plannedNutrition: scaleNutrition(second.food.nutritionPer100g, 80),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+      {
+        id: "4",
+        date: "2026-12-20", // hors semaine -> doit être ignoré
+        mealType: "lunch",
+        food: first.food,
+        quantityGrams: 500,
+        plannedNutrition: scaleNutrition(first.food.nutritionPer100g, 500),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+    ];
+
+    const groups = buildWeeklyShoppingList(
+      ["2026-12-07", "2026-12-08", "2026-12-09"],
+      planned,
+    );
+    const allItems = groups.flatMap((g) => g.items);
+    const aggregatedFirst = allItems.find((i) => i.name === first.food.name);
+
+    expect(allItems).toHaveLength(2);
+    expect(aggregatedFirst?.totalGrams).toBe(250);
+    expect(aggregatedFirst?.occurrences).toBe(2);
+
+    const txt = formatShoppingListText(groups);
+    expect(txt).toContain(first.food.name);
+    expect(txt).toContain("250");
   });
 });

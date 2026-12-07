@@ -11,6 +11,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -24,6 +25,8 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { FoodIntelBadge } from "@/components/ai/food-intel-badge";
 import { EditGoalsModal } from "@/components/diary/edit-goals-modal";
+import { QuickNlMealBar } from "@/components/diary/quick-nl-meal-bar";
+import { SuggestMealModal } from "@/components/diary/suggest-meal-modal";
 import { FoodSearchPanel } from "@/components/foods/food-search-panel";
 import {
   MEAL_TYPES,
@@ -59,6 +62,7 @@ export function DailyDiaryView() {
   const [dateOverride, setDateOverride] = useState<string | null>(null);
   const [modalMealType, setModalMealType] = useState<MealType | null>(null);
   const [editingGoals, setEditingGoals] = useState(false);
+  const [suggestOpen, setSuggestOpen] = useState(false);
 
   // Édition inline par carte (uniquement la métrique cliquée)
   const [editingCard, setEditingCard] = useState<EditableCard | null>(null);
@@ -204,6 +208,16 @@ export function DailyDiaryView() {
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setSuggestOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/20"
+            title="L'IA te propose quoi manger selon tes macros restantes"
+          >
+            <Sparkles className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">Que manger ?</span>
+          </button>
 
           <button
             type="button"
@@ -571,6 +585,13 @@ export function DailyDiaryView() {
         </Card>
       </div>
 
+      {/* Saisie rapide en langage naturel / dictée vocale (Agent #3) */}
+      <QuickNlMealBar
+        selectedDate={selectedDate}
+        defaultMealType={suggestedMeal.mealType}
+        onAddFood={addFoodToMeal}
+      />
+
       {/* Sections Repas du jour */}
       <div className="grid gap-4 lg:grid-cols-2">
         {MEAL_TYPES.map((meal) => {
@@ -714,6 +735,20 @@ export function DailyDiaryView() {
           goals={goals}
           onSave={updateGoals}
           onClose={() => setEditingGoals(false)}
+        />
+      )}
+
+      {/* Modale Agent #2 : Que manger pour finir ma journée ? */}
+      {suggestOpen && (
+        <SuggestMealModal
+          selectedDate={selectedDate}
+          initialMealType={suggestedMeal.mealType}
+          remainingCalories={goals.targetCalories - totals.calories}
+          remainingProtein={goals.targetProteinG - totals.protein}
+          remainingCarbs={goals.targetCarbsG - totals.carbs}
+          remainingFat={goals.targetFatG - totals.fat}
+          onAddFood={addFoodToMeal}
+          onClose={() => setSuggestOpen(false)}
         />
       )}
 

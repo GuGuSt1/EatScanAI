@@ -10,10 +10,13 @@ import {
   ChevronRight,
   Copy,
   Flame,
+  Loader2,
   Plus,
+  ShoppingCart,
   Sparkles,
   Target,
   Trash2,
+  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -28,13 +31,17 @@ import { FoodIntelBadge } from "@/components/ai/food-intel-badge";
 import { FoodSearchPanel } from "@/components/foods/food-search-panel";
 import { MEAL_TYPES, shiftIsoDate, type MealType } from "@/modules/diary";
 import { sumNutrition } from "@/modules/nutrition";
+import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
+  buildWeeklyShoppingList,
   computeWeekProgress,
+  formatShoppingListText,
   formatWeekRangeLabel,
   getWeekDays,
   getWeekStartMonday,
   useWeeklyPlan,
 } from "@/modules/planner";
+import { RECIPES_CATALOG } from "@/modules/recipes";
 import { cn } from "@/lib/utils";
 
 export function WeeklyPlanView() {
@@ -49,8 +56,10 @@ export function WeeklyPlanView() {
     checkAllInMeal,
     copyDayToDates,
     applyStarterTemplate,
+    applyGeneratedWeekPlan,
     clearDayPlan,
   } = useWeeklyPlan();
+  const { profile } = useOnboardingProfile();
 
   const [weekMondayOverride, setWeekMondayOverride] = useState<string | null>(
     null,
@@ -59,6 +68,11 @@ export function WeeklyPlanView() {
     null,
   );
   const [modalMealType, setModalMealType] = useState<MealType | null>(null);
+  const [generatingWeek, setGeneratingWeek] = useState(false);
+  const [shoppingOpen, setShoppingOpen] = useState(false);
+  const [checkedShoppingKeys, setCheckedShoppingKeys] = useState<
+    Record<string, boolean>
+  >({});
   const [toast, setToast] = useState<string | null>(null);
 
   const currentWeekMonday = useMemo(
@@ -107,9 +121,106 @@ export function WeeklyPlanView() {
 
   const activeDayInfo = weekDays.find((d) => d.iso === selectedDate);
 
+  const shoppingGroups = useMemo(
+    () =>
+      buildWeeklyShoppingList(
+        weekDays.map((d) => d.iso),
+        items,
+      ),
+    [weekDays, items],
+  );
+
   function notify(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast(null), 2600);
+    setTimeout(() => setToast(null), 3200);
+  }
+
+  async function handleGenerateAiWeek() {
+    if (weekDays.length !== 7) return;
+    setGeneratingWeek(true);
+    try {
+      let favoriteRecipeIds: string[] = [];
+      try {
+        const rawFav = window.localStorage.getItem(
+          "eatscanai.favorite-recipes.v1",
+        );
+        if (rawFav) {
+          const parsed = JSON.parse(rawFav);
+          if (Array.isArray(parsed)) favoriteRecipeIds = parsed as string[];
+        }
+      } catch {
+        // Ignore
+      }
+
+      const res = await fetch("/api/ai/plan-week", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          weekDates: weekDays.map((d) => d.iso),
+          targetCalories: goals.targetCalories,
+          targetProteinG: goals.targetProteinG,
+          dietaryPreferences: profile?.input.dietaryPreferences ?? ["omnivore"],
+          mealsPerDay: profile?.input.mealsPerDay ?? 4,
+          favoriteRecipeIds,
+        }),
+      });
+
+      if (!res.ok) {
+        notify("Impossible de générer la semaine IA pour le moment.");
+        return;
+      }
+
+      const data = (await res.json()) as {
+        coachNote?: string;
+        days?: Array<{
+          date: string;
+          meals: Array<{
+            mealType: MealType;
+            recipeId: string;
+            scaleFactor: number;
+          }>;
+        }>;
+      };
+
+      const recipeById = new Map(RECIPES_CATALOG.map((r) => [r.id, r]));
+      const flatEntries: Array<{
+        date: string;
+        mealType: MealType;
+        food: (typeof RECIPES_CATALOG)[number]["ingredients"][number]["food"];
+        quantityGrams: number;
+      }> = [];
+
+      for (const day of data.days ?? []) {
+        for (const meal of day.meals) {
+          const recipe = recipeById.get(meal.recipeId);
+          if (!recipe) continue;
+          const factor = meal.scaleFactor || 1;
+          for (const ing of recipe.ingredients) {
+            flatEntries.push({
+              date: day.date,
+              mealType: meal.mealType,
+              food: ing.food,
+              quantityGrams: Math.max(5, Math.round(ing.quantityGrams * factor)),
+            });
+          }
+        }
+      }
+
+      if (flatEntries.length > 0) {
+        applyGeneratedWeekPlan(
+          weekDays.map((d) => d.iso),
+          flatEntries,
+        );
+        notify(
+          data.coachNote ??
+            "Semaine sur-mesure générée par l'Agent IA ! Ta liste de courses est prête.",
+        );
+      }
+    } catch {
+      notify("Erreur réseau lors de la génération du plan IA.");
+    } finally {
+      setGeneratingWeek(false);
+    }
   }
 
   return (
@@ -129,7 +240,30 @@ export function WeeklyPlanView() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={generatingWeek || weekDays.length !== 7}
+            onClick={handleGenerateAiWeek}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-50"
+          >
+            {generatingWeek ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5" />
+            )}
+            Générer ma semaine IA
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShoppingOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            <ShoppingCart className="h-3.5 w-3.5 text-primary" />
+            Courses
+          </button>
+
           <div className="inline-flex items-center rounded-xl border border-border bg-card p-1">
             <button
               type="button"
@@ -512,6 +646,100 @@ export function WeeklyPlanView() {
           );
         })}
       </div>
+
+      {/* Modale Liste de courses consolidée de la semaine */}
+      {shoppingOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setShoppingOpen(false)}
+        >
+          <div
+            className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold">
+                  <ShoppingCart className="h-4 w-4 text-primary" />
+                  Liste de courses de la semaine
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {formatWeekRangeLabel(activeMonday)} • Quantités cumulées sur les 7 jours
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShoppingOpen(false)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {shoppingGroups.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                Planifie des repas (ou clique sur « Générer ma semaine IA ») pour obtenir automatiquement ta liste de courses.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {shoppingGroups.map((group) => (
+                  <div key={group.category} className="space-y-1.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-primary">
+                      {group.category}
+                    </h3>
+                    <ul className="space-y-1">
+                      {group.items.map((entry) => {
+                        const checked = Boolean(checkedShoppingKeys[entry.key]);
+                        return (
+                          <li key={entry.key}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCheckedShoppingKeys((prev) => ({
+                                  ...prev,
+                                  [entry.key]: !prev[entry.key],
+                                }))
+                              }
+                              className={cn(
+                                "flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition-colors",
+                                checked
+                                  ? "border-emerald-500/30 bg-emerald-500/5 text-muted-foreground line-through"
+                                  : "border-border bg-background hover:bg-muted/40",
+                              )}
+                            >
+                              <span className="truncate pr-2 font-medium">
+                                {entry.name}
+                              </span>
+                              <span className="shrink-0 tabular-nums font-bold text-foreground">
+                                {entry.totalGrams} {entry.unit}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+
+                <div className="flex justify-end gap-2 border-t border-border pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = formatShoppingListText(shoppingGroups);
+                      void navigator.clipboard?.writeText(text);
+                      notify("Liste de courses copiée dans le presse-papiers !");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copier la liste
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Modale d'ajout au plan */}
       {modalMealType && selectedDate && (

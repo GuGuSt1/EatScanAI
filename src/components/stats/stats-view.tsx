@@ -3,11 +3,14 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Droplets,
   Flame,
+  Loader2,
   Plus,
   Scale,
+  Sparkles,
   Target,
   Trash2,
   TrendingDown,
@@ -206,7 +209,7 @@ function WeightLineChart({
 }
 
 export function StatsView() {
-  const { entries, waterByDate, goals, todayIso } = useDiary();
+  const { entries, waterByDate, goals, todayIso, updateGoals } = useDiary();
   const { profile } = useOnboardingProfile();
   const { weightEntries, addOrUpdateWeight, removeWeightEntry } =
     useWeightLog();
@@ -218,6 +221,22 @@ export function StatsView() {
     null,
   );
   const [toast, setToast] = useState<string | null>(null);
+
+  // Agent #4 : Coach Bilan & Ajustement IA
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [coachApplied, setCoachApplied] = useState(false);
+  const [coachReview, setCoachReview] = useState<{
+    headline: string;
+    diagnosis: string;
+    actionPlan: string[];
+    recommendedFoods: string[];
+    suggestedGoalPatch?: {
+      targetCalories?: number;
+      targetProteinG?: number;
+      targetWaterMl?: number;
+    } | null;
+  } | null>(null);
 
   const weightDate = weightDateOverride ?? todayIso;
 
@@ -277,6 +296,66 @@ export function StatsView() {
     setWeightInput("");
     setWaistInput("");
     notify(`Pesée enregistrée : ${w} kg !`);
+  }
+
+  async function handleRunCoachReview() {
+    setCoachLoading(true);
+    setCoachError(null);
+    setCoachApplied(false);
+    try {
+      const res = await fetch("/api/ai/coach-review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          periodDays: period,
+          trackedDaysCount: analytics.trackedDaysCount,
+          goals,
+          avgCalories: analytics.avgCalories,
+          avgProtein: analytics.avgProtein,
+          avgCarbs: analytics.avgCarbs,
+          avgFat: analytics.avgFat,
+          avgWaterMl: analytics.avgWaterMl,
+          weightDeltaKg: weightSummary.deltaFromStartKg,
+          weeklyWeightRateKg: weightSummary.weeklyRateKg,
+          deficiencies: analytics.deficiencies.map((d) => d.label),
+          excesses: analytics.excesses.map((e) => e.label),
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        headline?: string;
+        diagnosis?: string;
+        actionPlan?: string[];
+        recommendedFoods?: string[];
+        suggestedGoalPatch?: {
+          targetCalories?: number;
+          targetProteinG?: number;
+          targetWaterMl?: number;
+        } | null;
+      };
+      if (!res.ok || !data.headline || !data.diagnosis) {
+        setCoachError(data.error ?? "Impossible de générer le bilan IA.");
+      } else {
+        setCoachReview({
+          headline: data.headline,
+          diagnosis: data.diagnosis,
+          actionPlan: data.actionPlan ?? [],
+          recommendedFoods: data.recommendedFoods ?? [],
+          suggestedGoalPatch: data.suggestedGoalPatch ?? null,
+        });
+      }
+    } catch {
+      setCoachError("Erreur réseau lors de l'analyse du Coach IA.");
+    } finally {
+      setCoachLoading(false);
+    }
+  }
+
+  function handleApplyGoalPatch() {
+    if (!coachReview?.suggestedGoalPatch) return;
+    updateGoals(coachReview.suggestedGoalPatch);
+    setCoachApplied(true);
+    notify("Objectifs ajustés selon la recommandation du Coach IA !");
   }
 
   return (
@@ -417,6 +496,128 @@ export function StatsView() {
           </CardContent>
         </Card>
       </div>
+
+      {/* AGENT #4 : COACH BILAN & AJUSTEMENT AUTOMATIQUE */}
+      <Card className="border-primary/25 bg-gradient-to-br from-primary/5 via-card to-card">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+              <Sparkles className="h-3.5 w-3.5" />
+              Coach IA — Bilan &amp; Ajustement
+            </div>
+            <CardTitle className="mt-1.5 text-base">
+              Analyse croisée poids, calories &amp; micronutriments ({period}j)
+            </CardTitle>
+            <CardDescription>
+              Détecte les plateaux, les carences récurrentes et propose un
+              ajustement précis de tes objectifs.
+            </CardDescription>
+          </div>
+          <button
+            type="button"
+            disabled={coachLoading}
+            onClick={handleRunCoachReview}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-60"
+          >
+            {coachLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            {coachLoading
+              ? "Analyse en cours..."
+              : coachReview
+                ? "Actualiser le bilan"
+                : "Analyser mes stats"}
+          </button>
+        </CardHeader>
+
+        {(coachError || coachReview) && (
+          <CardContent className="space-y-4">
+            {coachError && (
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                {coachError}
+              </p>
+            )}
+
+            {coachReview && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-border bg-background p-4">
+                  <h3 className="text-sm font-bold text-foreground">
+                    {coachReview.headline}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {coachReview.diagnosis}
+                  </p>
+
+                  {coachReview.actionPlan.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {coachReview.actionPlan.map((step, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-2 text-xs text-foreground"
+                        >
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {coachReview.recommendedFoods.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5 pt-2 border-t border-border/60">
+                      {coachReview.recommendedFoods.map((food) => (
+                        <span
+                          key={food}
+                          className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary"
+                        >
+                          {food}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {coachReview.suggestedGoalPatch && (
+                  <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                        Ajustement d&apos;objectif recommandé
+                      </p>
+                      <p className="text-xs text-emerald-700/90 dark:text-emerald-400 tabular-nums">
+                        {[
+                          coachReview.suggestedGoalPatch.targetCalories
+                            ? `${coachReview.suggestedGoalPatch.targetCalories} kcal/j`
+                            : null,
+                          coachReview.suggestedGoalPatch.targetProteinG
+                            ? `${coachReview.suggestedGoalPatch.targetProteinG} g protéines/j`
+                            : null,
+                          coachReview.suggestedGoalPatch.targetWaterMl
+                            ? `${(coachReview.suggestedGoalPatch.targetWaterMl / 1000).toFixed(1)} L eau/j`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={coachApplied}
+                      onClick={handleApplyGoalPatch}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-70"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {coachApplied
+                        ? "Ajustement appliqué"
+                        : "Appliquer l'ajustement"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        )}
+      </Card>
 
       {/* SUIVI DU POIDS & COURBE */}
       <Card>

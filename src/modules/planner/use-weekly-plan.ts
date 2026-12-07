@@ -275,6 +275,46 @@ export function useWeeklyPlan() {
     [removeEntry, updateItems],
   );
 
+  /**
+   * Remplace les items non cochés d'une semaine par un plan complet généré par l'Agent IA.
+   */
+  const applyGeneratedWeekPlan = useCallback(
+    (
+      weekDates: string[],
+      entries: Array<{
+        date: string;
+        mealType: MealType;
+        food: FoodItem;
+        quantityGrams: number;
+      }>,
+    ) => {
+      const weekSet = new Set(weekDates);
+      updateItems((prev) => {
+        const kept = prev.filter(
+          (item) => !weekSet.has(item.date) || item.checked,
+        );
+        const created: PlannedItem[] = entries.map((e) => {
+          const qty = Math.max(5, Math.round(e.quantityGrams));
+          return {
+            id: crypto.randomUUID(),
+            date: e.date,
+            mealType: e.mealType,
+            food: e.food,
+            quantityGrams: qty,
+            plannedNutrition: scaleNutrition(e.food.nutritionPer100g, qty),
+            enrichmentStatus: "done",
+            aiIntel: null,
+            checked: false,
+            checkedAt: null,
+            linkedDiaryEntryId: null,
+          };
+        });
+        return [...kept, ...created];
+      });
+    },
+    [updateItems],
+  );
+
   return {
     items,
     todayIso,
@@ -286,6 +326,7 @@ export function useWeeklyPlan() {
     checkAllInMeal,
     copyDayToDates,
     applyStarterTemplate,
+    applyGeneratedWeekPlan,
     clearDayPlan,
   };
 }
