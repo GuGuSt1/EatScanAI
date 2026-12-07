@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import {
   buildSavedRecipe,
   recipeToFoodItem,
@@ -13,7 +14,7 @@ const RECIPES_STORAGE_KEY = "eatscanai.recipes.v1";
 function readRecipes(): SavedRecipe[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(RECIPES_STORAGE_KEY);
+    const raw = readAccountItem(RECIPES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as SavedRecipe[]) : [];
@@ -25,7 +26,7 @@ function readRecipes(): SavedRecipe[] {
 function writeRecipes(recipes: SavedRecipe[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(RECIPES_STORAGE_KEY, JSON.stringify(recipes));
+    writeAccountItem(RECIPES_STORAGE_KEY, JSON.stringify(recipes));
     window.dispatchEvent(new Event("eatscanai-recipes-updated"));
   } catch {
     // Ignore quota errors

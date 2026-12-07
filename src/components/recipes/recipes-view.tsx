@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import {
   AlertCircle,
   BookmarkCheck,
@@ -98,22 +99,23 @@ const MEAL_BADGE_META: Record<
   },
 };
 
-const AI_PHOTO_CACHE_KEY = "eatscanai.meal-photos.v2";
 const FAVORITES_STORAGE_KEY = "eatscanai.favorite-recipes.v1";
 
 export function RecipesView() {
   const { recipes, saveRecipe, deleteRecipe } = useRecipes();
   const { customFoods, addFoodToMeal, todayIso } = useDiary();
   const { data: session } = useSession();
-  const isLoggedIn = Boolean(session?.user?.id);
+  const userId = session?.user?.id ?? null;
+  const isLoggedIn = Boolean(userId);
 
   // Recettes publiées par la communauté (chargées depuis PostgreSQL)
   const [communityRecipes, setCommunityRecipes] = useState<CatalogRecipe[]>([]);
 
-  // Photos dédiées aux plats du jour (générées automatiquement 1 seule fois par recette) & Favoris
+  // Photos dédiées aux plats du jour (générées 1 seule fois en base PostgreSQL par recette) & Favoris
   const [generatedPhotos, setGeneratedPhotos] = useState<
     Record<string, string>
   >({});
+  const requestedPhotosRef = useRef<Set<string>>(new Set());
   const [loadingPhotos, setLoadingPhotos] = useState<Record<string, boolean>>(
     {},
   );
@@ -160,22 +162,24 @@ export function RecipesView() {
   useEffect(() => {
     const syncLocal = () => {
       try {
-        const rawPhotos = window.localStorage.getItem(AI_PHOTO_CACHE_KEY);
-        if (rawPhotos) {
-          setGeneratedPhotos(JSON.parse(rawPhotos) as Record<string, string>);
+        const rawFavs = readAccountItem(FAVORITES_STORAGE_KEY);
+        if (!rawFavs) {
+          setFavoriteIds([]);
+          return;
         }
-        const rawFavs = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-        if (rawFavs) {
-          const parsed = JSON.parse(rawFavs);
-          if (Array.isArray(parsed)) setFavoriteIds(parsed as string[]);
-        }
+        const parsed = JSON.parse(rawFavs);
+        setFavoriteIds(Array.isArray(parsed) ? (parsed as string[]) : []);
       } catch {
-        // Ignore storage errors
+        setFavoriteIds([]);
       }
     };
     syncLocal();
     window.addEventListener("storage", syncLocal);
-    return () => window.removeEventListener("storage", syncLocal);
+    window.addEventListener("eatscanai-favorites-updated", syncLocal);
+    return () => {
+      window.removeEventListener("storage", syncLocal);
+      window.removeEventListener("eatscanai-favorites-updated", syncLocal);
+    };
   }, []);
 
   function notify(msg: string) {
@@ -194,10 +198,7 @@ export function RecipesView() {
         ? prev.filter((id) => id !== recipeId)
         : [recipeId, ...prev];
       try {
-        window.localStorage.setItem(
-          FAVORITES_STORAGE_KEY,
-          JSON.stringify(next),
-        );
+        writeAccountItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
         window.dispatchEvent(new Event("eatscanai-favorites-updated"));
       } catch {
         // Ignore quota
@@ -244,24 +245,31 @@ export function RecipesView() {
     };
   }, []);
 
-  // Propositions automatiques du jour (catalogue + recettes communautaires validées)
+  // Propositions automatiques du jour (différentes par compte, catalogue + communauté)
   const dailySuggestions = useMemo(
     () =>
-      getDailySuggestedRecipes(todayIso || "2026-12-07", communityRecipes),
-    [todayIso, communityRecipes],
+      getDailySuggestedRecipes(
+        todayIso || "2026-12-07",
+        communityRecipes,
+        userId,
+      ),
+    [todayIso, communityRecipes, userId],
   );
 
-  // Génère automatiquement la photo exacte de chaque plat du jour (1 seule fois, cachée)
+  // Charge/génère la photo exacte de chaque plat du jour 1 seule fois (sauvegardée en base PostgreSQL)
   useEffect(() => {
     if (!todayIso) return;
     let cancelled = false;
 
-    const toFetch = dailySuggestions.filter((r) => !generatedPhotos[r.id]);
+    const toFetch = dailySuggestions.filter(
+      (r) => !generatedPhotos[r.id] && !requestedPhotosRef.current.has(r.id),
+    );
     if (toFetch.length === 0) return;
 
     async function loadMissingPhotos() {
       for (const recipe of toFetch) {
         if (cancelled) return;
+        requestedPhotosRef.current.add(recipe.id);
         setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: true }));
         try {
           const res = await fetch("/api/ai/meal-photo", {
@@ -277,18 +285,10 @@ export function RecipesView() {
           const data = (await res.json()) as { imageUrl?: string };
           if (!data.imageUrl || cancelled) continue;
 
-          setGeneratedPhotos((prev) => {
-            const next = { ...prev, [recipe.id]: data.imageUrl! };
-            try {
-              window.localStorage.setItem(
-                AI_PHOTO_CACHE_KEY,
-                JSON.stringify(next),
-              );
-            } catch {
-              // Ignore quota
-            }
-            return next;
-          });
+          setGeneratedPhotos((prev) => ({
+            ...prev,
+            [recipe.id]: data.imageUrl!,
+          }));
         } catch {
           // Garde la photo de secours si la génération échoue
         } finally {

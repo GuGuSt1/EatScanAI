@@ -1,19 +1,26 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { useSession } from "@/lib/auth-client";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import { OnboardingWizard } from "./onboarding-wizard";
 
 /**
  * Déclenche automatiquement le questionnaire morphologique & objectifs
- * dès la première visite / création de compte, sans bloquer l'utilisateur
+ * dès la première connexion d'un compte, sans bloquer l'utilisateur
  * (bouton "Passer" disponible).
  */
 export function OnboardingGate() {
   const pathname = usePathname();
+  const { data: session } = useSession();
   const { needsOnboarding } = useOnboardingProfile();
 
-  if (!needsOnboarding || pathname === "/onboarding" || pathname === "/login") {
+  if (
+    !session?.user?.id ||
+    !needsOnboarding ||
+    pathname === "/onboarding" ||
+    pathname === "/login"
+  ) {
     return null;
   }
 

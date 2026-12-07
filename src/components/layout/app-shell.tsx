@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
+import { NotificationCenter } from "@/components/notifications/notification-center";
 import { signOut, useSession } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
@@ -43,18 +44,21 @@ export function AppShell({ children }: AppShellProps) {
       <OnboardingGate />
       {/* Sidebar Desktop (fixe pendant le scroll) */}
       <aside className="hidden w-64 shrink-0 border-r border-border bg-card md:sticky md:top-0 md:flex md:h-screen md:flex-col md:overflow-y-auto">
-        <div className="flex h-16 items-center gap-2.5 border-b border-border px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-            <Sparkles className="h-5 w-5" />
+        <div className="flex h-16 items-center justify-between gap-2 border-b border-border px-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div className="flex flex-col">
+              <span className="text-base font-bold tracking-tight">
+                EatScanAI
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Nutrition haute précision
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col">
-            <span className="text-base font-bold tracking-tight">
-              EatScanAI
-            </span>
-            <span className="text-[11px] text-muted-foreground">
-              Nutrition haute précision
-            </span>
-          </div>
+          <NotificationCenter />
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
@@ -121,30 +125,48 @@ export function AppShell({ children }: AppShellProps) {
             </div>
             <span className="font-bold tracking-tight">EatScanAI</span>
           </Link>
-          {user ? (
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
-            >
-              <Cloud className="h-3 w-3" />
-              {user.name?.split(" ")[0] || "Compte"}
-            </button>
-          ) : (
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground"
-            >
-              <LogIn className="h-3 w-3" />
-              Connexion
-            </Link>
-          )}
+          <div className="flex items-center gap-2">
+            <NotificationCenter />
+            {user ? (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+              >
+                <Cloud className="h-3 w-3" />
+                {user.name?.split(" ")[0] || "Compte"}
+              </button>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground"
+              >
+                <LogIn className="h-3 w-3" />
+                Connexion
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 
       {/* Contenu principal */}
       <main className="flex-1 pb-24 md:pb-8">
         <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
+          {!user && pathname !== "/login" && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <span>
+                <strong>Mode invité :</strong> aucune donnée n&apos;est
+                sauvegardée tant qu&apos;un compte n&apos;est pas connecté.
+              </span>
+              <Link
+                href="/login"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-3 py-1 font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Connecter un compte
+              </Link>
+            </div>
+          )}
           {children}
         </div>
       </main>

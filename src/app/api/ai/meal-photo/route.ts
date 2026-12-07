@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getDb } from "@/db";
+import { recipePhotos } from "@/db/schema";
 
 const requestSchema = z.object({
   recipeId: z
@@ -15,42 +18,45 @@ const requestSchema = z.object({
 
 const GENERATED_DIR = path.join(process.cwd(), "public", "meals", "generated");
 
-/**
- * Génère une photo culinaire réaliste représentant EXACTEMENT les ingrédients de la recette.
- * Cache permanent sur disque (`public/meals/generated/<recipeId>.png`) pour ne jamais
- * dépenser de tokens une seconde fois pour le même plat.
- */
-export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+// Verrou anti-doublon si 2 requêtes arrivent en même temps pour la même recette
+const inFlightGenerations = new Map<
+  string,
+  Promise<{ imageUrl: string; cached: boolean }>
+>();
 
-  const parsed = requestSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Paramètres recette invalides." }, { status: 400 });
-  }
-
-  const { recipeId, recipeName, ingredients } = parsed.data;
+async function generateAndPersistPhoto(params: {
+  recipeId: string;
+  recipeName: string;
+  ingredients: string[];
+}): Promise<{ imageUrl: string; cached: boolean }> {
+  const { recipeId, recipeName, ingredients } = params;
   const cachedFile = path.join(GENERATED_DIR, `${recipeId}.png`);
   const publicUrl = `/meals/generated/${recipeId}.png`;
 
-  // 1. Retour immédiat depuis le cache disque (0 token consommé)
+  // 1. Vérification cache permanent PostgreSQL (fonctionne en local ET sur Vercel)
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({ imageDataUrl: recipePhotos.imageDataUrl })
+      .from(recipePhotos)
+      .where(eq(recipePhotos.recipeId, recipeId))
+      .limit(1);
+
+    if (row?.imageDataUrl) {
+      return { imageUrl: row.imageDataUrl, cached: true };
+    }
+  } catch {
+    // Table pas encore créée ou DB indisponible : on continue sur le cache disque
+  }
+
+  // 2. Vérification cache disque local
   if (existsSync(cachedFile)) {
-    return NextResponse.json({ imageUrl: publicUrl, cached: true });
+    return { imageUrl: publicUrl, cached: true };
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    return NextResponse.json(
-      {
-        error: "GEMINI_NOT_CONFIGURED",
-        message: "GEMINI_API_KEY manquante dans .env.local.",
-      },
-      { status: 503 },
-    );
+    throw new Error("GEMINI_NOT_CONFIGURED");
   }
 
   const ingredientsList =
@@ -69,7 +75,6 @@ export async function POST(request: Request) {
   let mimeType = "image/png";
   let lastError = "Aucun modèle d'image disponible";
 
-  // 2. Tentative via Gemini Native Image Generation (generateContent)
   for (const model of geminiImageModels) {
     try {
       const res = await fetch(
@@ -117,7 +122,6 @@ export async function POST(request: Request) {
     }
   }
 
-  // 3. Fallback via Imagen 3 (predict) si les modèles Gemini image ne sont pas accessibles
   if (!imageBase64) {
     try {
       const res = await fetch(
@@ -157,20 +161,78 @@ export async function POST(request: Request) {
   }
 
   if (!imageBase64) {
-    return NextResponse.json(
-      { error: "IMAGE_GENERATION_FAILED", message: lastError },
-      { status: 502 },
-    );
+    throw new Error(lastError);
   }
 
   const dataUrl = `data:${mimeType};base64,${imageBase64}`;
 
-  // Sauvegarde permanente sur disque en local (en serverless Vercel -> dataUrl)
+  // 3. Sauvegarde permanente en base PostgreSQL (1 seule génération à vie par recette)
+  try {
+    const db = getDb();
+    await db
+      .insert(recipePhotos)
+      .values({
+        recipeId,
+        imageDataUrl: dataUrl,
+      })
+      .onConflictDoNothing();
+  } catch {
+    // Continue même si la table n'est pas encore poussée
+  }
+
+  // 4. Sauvegarde bonus sur disque local (servi en statique ultra-rapide)
   try {
     await mkdir(GENERATED_DIR, { recursive: true });
     await writeFile(cachedFile, Buffer.from(imageBase64, "base64"));
-    return NextResponse.json({ imageUrl: publicUrl, cached: false });
+    return { imageUrl: publicUrl, cached: false };
   } catch {
-    return NextResponse.json({ imageUrl: dataUrl, cached: false });
+    return { imageUrl: dataUrl, cached: false };
+  }
+}
+
+/**
+ * Génère une photo culinaire réaliste 1 seule fois par recette dès qu'elle apparaît,
+ * puis la sauvegarde définitivement en base PostgreSQL (et sur disque en local).
+ */
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
+  }
+
+  const parsed = requestSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Paramètres recette invalides." },
+      { status: 400 },
+    );
+  }
+
+  const { recipeId } = parsed.data;
+  let promise = inFlightGenerations.get(recipeId);
+  if (!promise) {
+    promise = generateAndPersistPhoto(parsed.data).finally(() => {
+      inFlightGenerations.delete(recipeId);
+    });
+    inFlightGenerations.set(recipeId, promise);
+  }
+
+  try {
+    const result = await promise;
+    return NextResponse.json(result);
+  } catch (err) {
+    const message = (err as Error).message;
+    if (message === "GEMINI_NOT_CONFIGURED") {
+      return NextResponse.json(
+        { error: "GEMINI_NOT_CONFIGURED", message: "Clé Gemini manquante." },
+        { status: 503 },
+      );
+    }
+    return NextResponse.json(
+      { error: "IMAGE_GENERATION_FAILED", message },
+      { status: 502 },
+    );
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import { requestFoodEnrichment } from "@/modules/ai-agent/client";
 import { useDiary, type MealType } from "@/modules/diary";
 import type { FoodItem } from "@/modules/foods";
@@ -13,7 +14,7 @@ const PLAN_STORAGE_KEY = "eatscanai.weekly-plan.v1";
 function readPlanStorage(): PlannedItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(PLAN_STORAGE_KEY);
+    const raw = readAccountItem(PLAN_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as PlannedItem[]) : [];
@@ -25,7 +26,7 @@ function readPlanStorage(): PlannedItem[] {
 function writePlanStorage(items: PlannedItem[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(items));
+    writeAccountItem(PLAN_STORAGE_KEY, JSON.stringify(items));
     window.dispatchEvent(new Event("eatscanai-plan-updated"));
   } catch {
     // Ignore storage quota errors

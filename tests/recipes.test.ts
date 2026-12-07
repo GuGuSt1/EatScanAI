@@ -58,6 +58,14 @@ describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", ()
     );
     expect(day1.map((r) => r.id)).not.toEqual(day2.map((r) => r.id));
 
+    // Différent pour chaque compte le même jour, tout en restant fixe pour ce compte
+    const userA = getDailySuggestedRecipes("2026-12-07", [], "user-alpha");
+    const userB = getDailySuggestedRecipes("2026-12-07", [], "user-beta");
+    expect(userA.map((r) => r.id)).toEqual(
+      getDailySuggestedRecipes("2026-12-07", [], "user-alpha").map((r) => r.id),
+    );
+    expect(userA.map((r) => r.id)).not.toEqual(userB.map((r) => r.id));
+
     const salmonResults = searchCatalogRecipes("saumon");
     expect(salmonResults.length).toBeGreaterThan(0);
     expect(searchCatalogRecipes("vegetarien", "lunch").length).toBeGreaterThan(0);

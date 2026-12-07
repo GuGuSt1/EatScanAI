@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import type { WeightEntry } from "./types";
 
 const WEIGHT_STORAGE_KEY = "eatscanai.weight-log.v1";
@@ -8,7 +9,7 @@ const WEIGHT_STORAGE_KEY = "eatscanai.weight-log.v1";
 function readWeightLog(): WeightEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(WEIGHT_STORAGE_KEY);
+    const raw = readAccountItem(WEIGHT_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as WeightEntry[]) : [];
@@ -20,7 +21,7 @@ function readWeightLog(): WeightEntry[] {
 function writeWeightLog(entries: WeightEntry[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(WEIGHT_STORAGE_KEY, JSON.stringify(entries));
+    writeAccountItem(WEIGHT_STORAGE_KEY, JSON.stringify(entries));
     window.dispatchEvent(new Event("eatscanai-weight-updated"));
   } catch {
     // Ignore quota errors

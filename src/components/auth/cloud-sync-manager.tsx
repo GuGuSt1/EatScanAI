@@ -2,6 +2,12 @@
 
 import { useEffect, useRef } from "react";
 import { useSession } from "@/lib/auth-client";
+import {
+  broadcastAccountStorageRefresh,
+  readAccountJson,
+  setActiveStorageUser,
+  writeAccountJson,
+} from "@/lib/account-storage";
 
 const KEYS = {
   diary: "eatscanai.diary.v1",
@@ -21,23 +27,14 @@ const LOCAL_EVENTS = [
   "eatscanai-profile-updated",
 ] as const;
 
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function collectLocalPayload() {
+function collectAccountPayload() {
   return {
-    diary: readJson<Record<string, unknown> | null>(KEYS.diary, null),
-    weeklyPlan: readJson<unknown[]>(KEYS.weeklyPlan, []),
-    recipes: readJson<unknown[]>(KEYS.recipes, []),
-    favoriteRecipeIds: readJson<string[]>(KEYS.favorites, []),
-    weightLog: readJson<unknown[]>(KEYS.weightLog, []),
-    onboardingProfile: readJson<Record<string, unknown> | null>(
+    diary: readAccountJson<Record<string, unknown> | null>(KEYS.diary, null),
+    weeklyPlan: readAccountJson<unknown[]>(KEYS.weeklyPlan, []),
+    recipes: readAccountJson<unknown[]>(KEYS.recipes, []),
+    favoriteRecipeIds: readAccountJson<string[]>(KEYS.favorites, []),
+    weightLog: readAccountJson<unknown[]>(KEYS.weightLog, []),
+    onboardingProfile: readAccountJson<Record<string, unknown> | null>(
       KEYS.profile,
       null,
     ),
@@ -45,17 +42,23 @@ function collectLocalPayload() {
 }
 
 /**
- * Synchronise automatiquement toutes les données EatScanAI avec PostgreSQL (/api/sync)
- * dès qu'un utilisateur est connecté (PC <-> iPhone).
+ * Gère l'isolation par compte et la synchronisation automatique avec PostgreSQL (/api/sync).
+ * - Sans compte connecté : aucune sauvegarde persistante (mode invité en mémoire uniquement).
+ * - Avec compte connecté : espace isolé par userId + synchro cloud PC <-> iPhone.
  */
 export function CloudSyncManager() {
-  const { data: session } = useSession();
+  const { data: session, isPending } = useSession();
   const userId = session?.user?.id ?? null;
   const hydratedForUserRef = useRef<string | null>(null);
   const applyingCloudRef = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (isPending) return;
+
+    // Bascule immédiatement l'espace de stockage sur le compte actif (ou mode invité éphémère)
+    setActiveStorageUser(userId);
+
     if (!userId) {
       hydratedForUserRef.current = null;
       return;
@@ -68,7 +71,7 @@ export function CloudSyncManager() {
         await fetch("/api/sync", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(collectLocalPayload()),
+          body: JSON.stringify(collectAccountPayload()),
         });
       } catch {
         // Ignore network blips; next change will retry
@@ -97,51 +100,31 @@ export function CloudSyncManager() {
           applyingCloudRef.current = true;
           try {
             if (data.state.diary) {
-              window.localStorage.setItem(
-                KEYS.diary,
-                JSON.stringify(data.state.diary),
-              );
+              writeAccountJson(KEYS.diary, data.state.diary);
             }
             if (Array.isArray(data.state.weeklyPlan)) {
-              window.localStorage.setItem(
-                KEYS.weeklyPlan,
-                JSON.stringify(data.state.weeklyPlan),
-              );
+              writeAccountJson(KEYS.weeklyPlan, data.state.weeklyPlan);
             }
             if (Array.isArray(data.state.recipes)) {
-              window.localStorage.setItem(
-                KEYS.recipes,
-                JSON.stringify(data.state.recipes),
-              );
+              writeAccountJson(KEYS.recipes, data.state.recipes);
             }
             if (Array.isArray(data.state.favoriteRecipeIds)) {
-              window.localStorage.setItem(
-                KEYS.favorites,
-                JSON.stringify(data.state.favoriteRecipeIds),
-              );
+              writeAccountJson(KEYS.favorites, data.state.favoriteRecipeIds);
             }
             if (Array.isArray(data.state.weightLog)) {
-              window.localStorage.setItem(
-                KEYS.weightLog,
-                JSON.stringify(data.state.weightLog),
-              );
+              writeAccountJson(KEYS.weightLog, data.state.weightLog);
             }
             if (data.state.onboardingProfile) {
-              window.localStorage.setItem(
-                KEYS.profile,
-                JSON.stringify(data.state.onboardingProfile),
-              );
+              writeAccountJson(KEYS.profile, data.state.onboardingProfile);
             }
-            for (const evt of LOCAL_EVENTS) {
-              window.dispatchEvent(new Event(evt));
-            }
+            broadcastAccountStorageRefresh();
           } finally {
             setTimeout(() => {
               applyingCloudRef.current = false;
             }, 100);
           }
         } else {
-          // Nouveau compte cloud : pousse immédiatement les données locales déjà saisies
+          // Nouveau compte : initialise son état vide en cloud
           await pushToCloud();
         }
       } catch {
@@ -170,7 +153,7 @@ export function CloudSyncManager() {
         window.removeEventListener(evt, schedulePush);
       }
     };
-  }, [userId]);
+  }, [userId, isPending]);
 
   return null;
 }

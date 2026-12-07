@@ -146,12 +146,6 @@ export function FoodIntelBadge({ status, intel }: FoodIntelBadgeProps) {
           <div className="rounded-lg bg-primary/5 px-2.5 py-2 text-[11px] text-foreground">
             <strong>Conseil coach :</strong> {intel.coachTip}
           </div>
-
-          {intel.agentSteps.length > 0 && (
-            <div className="border-t border-border/60 pt-1.5 text-[10px] text-muted-foreground">
-              Étapes agent : {intel.agentSteps.join(" → ")}
-            </div>
-          )}
         </div>
       )}
     </div>

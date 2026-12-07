@@ -942,25 +942,39 @@ function dayIndexFromIso(isoDate: string): number {
   return ((diff % 10000) + 10000) % 10000;
 }
 
+function hashAccountSeed(seed: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 /**
  * Sélectionne automatiquement 4 repas équilibrés pour la journée
  * (1 Petit-déj, 1 Déjeuner, 1 Dîner, 1 Collation) parmi les recettes du catalogue
  * ET les recettes publiées par la communauté.
- * Fixe toute la journée et change automatiquement le lendemain à minuit.
+ * Différent pour chaque compte (`accountSeed`), fixe toute la journée et change à minuit.
  */
 export function getDailySuggestedRecipes(
   isoDate: string,
   communityRecipes: CatalogRecipe[] = [],
+  accountSeed?: string | null,
 ): CatalogRecipe[] {
   const dayIdx = dayIndexFromIso(isoDate);
   const mealOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
   const allRecipes = [...RECIPES_CATALOG, ...communityRecipes];
+  const seedHash = accountSeed ? hashAccountSeed(accountSeed) : 0;
 
   return mealOrder
-    .map((mealType) => {
+    .map((mealType, slotIndex) => {
       const pool = allRecipes.filter((r) => r.mealType === mealType);
       if (pool.length === 0) return null;
-      return pool[dayIdx % pool.length];
+      const accountOffset = accountSeed
+        ? (seedHash + slotIndex * 131) % pool.length
+        : 0;
+      return pool[(dayIdx + accountOffset) % pool.length];
     })
     .filter((item): item is CatalogRecipe => item !== null);
 }

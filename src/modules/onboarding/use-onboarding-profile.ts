@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import type {
   ComputedNutritionPlan,
   OnboardingProfileInput,
@@ -13,7 +14,7 @@ const DISMISSED_KEY = "eatscanai.onboarding-dismissed.v1";
 function readProfile(): SavedUserProfile | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    const raw = readAccountItem(PROFILE_STORAGE_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as SavedUserProfile;
   } catch {
@@ -57,10 +58,7 @@ export function useOnboardingProfile() {
       setProfile(saved);
       if (typeof window !== "undefined") {
         try {
-          window.localStorage.setItem(
-            PROFILE_STORAGE_KEY,
-            JSON.stringify(saved),
-          );
+          writeAccountItem(PROFILE_STORAGE_KEY, JSON.stringify(saved));
           window.dispatchEvent(new Event("eatscanai-profile-updated"));
         } catch {
           // Ignore quota errors

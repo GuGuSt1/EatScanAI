@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import { requestFoodEnrichment } from "@/modules/ai-agent/client";
 import type { EnrichedFoodIntel } from "@/modules/ai-agent";
 import type { FoodItem } from "@/modules/foods";
@@ -37,7 +38,7 @@ const EMPTY_STATE: PersistedDiary = {
 function readStorage(): PersistedDiary {
   if (typeof window === "undefined") return EMPTY_STATE;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readAccountItem(STORAGE_KEY);
     if (!raw) return EMPTY_STATE;
     const parsed = JSON.parse(raw) as Partial<PersistedDiary>;
     return {
@@ -57,7 +58,7 @@ function readStorage(): PersistedDiary {
 function writeStorage(state: PersistedDiary) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writeAccountItem(STORAGE_KEY, JSON.stringify(state));
     window.dispatchEvent(new Event("eatscanai-diary-updated"));
   } catch {
     // Ignore quota errors in private mode

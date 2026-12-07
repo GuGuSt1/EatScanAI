@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { readAccountItem } from "@/lib/account-storage";
 import {
   Check,
   ChefHat,
@@ -95,7 +96,7 @@ export function FoodSearchPanel({
   useEffect(() => {
     const syncFavs = () => {
       try {
-        const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+        const raw = readAccountItem(FAVORITES_STORAGE_KEY);
         if (!raw) {
           setFavoriteIds([]);
           return;
