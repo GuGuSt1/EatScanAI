@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
 import { NotificationCenter } from "@/components/notifications/notification-center";
+import { ProgramCoachChat } from "@/components/ai/program-coach-chat";
 import { signOut, useSession } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
@@ -193,6 +194,9 @@ export function AppShell({ children }: AppShellProps) {
           })}
         </div>
       </nav>
+
+      {/* Coach IA flottant pour discuter et modifier le programme en direct */}
+      <ProgramCoachChat />
     </div>
   );
 }

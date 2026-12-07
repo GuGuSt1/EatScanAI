@@ -276,6 +276,59 @@ export function useWeeklyPlan() {
     [removeEntry, updateItems],
   );
 
+  const clearMealPlan = useCallback(
+    (date: string, mealType: MealType) => {
+      updateItems((prev) => {
+        for (const item of prev) {
+          if (
+            item.date === date &&
+            item.mealType === mealType &&
+            item.linkedDiaryEntryId
+          ) {
+            removeEntry(item.linkedDiaryEntryId);
+          }
+        }
+        return prev.filter(
+          (item) => !(item.date === date && item.mealType === mealType),
+        );
+      });
+    },
+    [removeEntry, updateItems],
+  );
+
+  const replaceMealPlan = useCallback(
+    (
+      date: string,
+      mealType: MealType,
+      entries: Array<{ food: FoodItem; quantityGrams: number }>,
+    ) => {
+      updateItems((prev) => {
+        const kept = prev.filter(
+          (item) =>
+            !(item.date === date && item.mealType === mealType && !item.checked),
+        );
+        const created: PlannedItem[] = entries.map((e) => {
+          const qty = Math.max(5, Math.round(e.quantityGrams));
+          return {
+            id: crypto.randomUUID(),
+            date,
+            mealType,
+            food: e.food,
+            quantityGrams: qty,
+            plannedNutrition: scaleNutrition(e.food.nutritionPer100g, qty),
+            enrichmentStatus: "done",
+            aiIntel: null,
+            checked: false,
+            checkedAt: null,
+            linkedDiaryEntryId: null,
+          };
+        });
+        return [...kept, ...created];
+      });
+    },
+    [updateItems],
+  );
+
   /**
    * Remplace les items non cochés d'une semaine par un plan complet généré par l'Agent IA.
    */
@@ -329,5 +382,7 @@ export function useWeeklyPlan() {
     applyStarterTemplate,
     applyGeneratedWeekPlan,
     clearDayPlan,
+    clearMealPlan,
+    replaceMealPlan,
   };
 }
