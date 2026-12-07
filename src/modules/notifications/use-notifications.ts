@@ -155,6 +155,9 @@ export function useNotifications() {
       setSettings((prev) => {
         const next = { ...prev, ...patch };
         writeJson(SETTINGS_KEY, next);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("eatscanai-notifications-updated"));
+        }
         return next;
       });
     },
@@ -181,9 +184,25 @@ export function useNotifications() {
       if (prev.includes(id)) return prev;
       const next = [...prev, id].slice(-60);
       writeJson(DISMISSED_KEY, next);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("eatscanai-notifications-updated"));
+      }
       return next;
     });
   }, []);
+
+  const dismissAllReminders = useCallback(() => {
+    const idsToDismiss = activeReminders.map((r) => r.id);
+    if (idsToDismiss.length === 0) return;
+    setDismissedIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...idsToDismiss])).slice(-60);
+      writeJson(DISMISSED_KEY, merged);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("eatscanai-notifications-updated"));
+      }
+      return merged;
+    });
+  }, [activeReminders]);
 
   const quickAddWater = useCallback(
     (ml: number) => {
@@ -200,6 +219,7 @@ export function useNotifications() {
     updateSettings,
     requestBrowserPermission,
     dismissReminder,
+    dismissAllReminders,
     quickAddWater,
   };
 }
