@@ -43,10 +43,39 @@ interface EditablePlateItem extends DetectedPlateItem {
   selected: boolean;
 }
 
-interface BarcodeDetectorLike {
-  detect: (
-    source: HTMLVideoElement,
-  ) => Promise<Array<{ rawValue?: string }>>;
+interface Html5QrcodeInstance {
+  start: (
+    cameraIdOrConfig: string | { facingMode: string },
+    config: {
+      fps: number;
+      qrbox?: { width: number; height: number };
+      aspectRatio?: number;
+      disableFlip?: boolean;
+    },
+    onSuccess: (decodedText: string) => void,
+    onFailure?: (errorMessage: string) => void,
+  ) => Promise<null>;
+  stop: () => Promise<void>;
+  clear: () => void;
+  isScanning: boolean;
+}
+
+const QR_READER_ELEMENT_ID = "eatscan-qr-reader";
+
+/**
+ * Extrait un code-barres EAN/UPC (8 à 14 chiffres) depuis un scan brut
+ * ou un QR code GS1 Digital Link / URL Open Food Facts.
+ */
+function extractBarcodeFromScan(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (/^\d{8,14}$/.test(trimmed)) return trimmed;
+  // GS1 Digital Link ex: https://example.com/01/03017620422003
+  const gs1 = trimmed.match(/\/01\/0?(\d{8,14})\b/);
+  if (gs1?.[1]) return gs1[1];
+  // URL produit contenant un EAN-13 / EAN-8
+  const embedded = trimmed.match(/\b(\d{8,14})\b/);
+  if (embedded?.[1]) return embedded[1];
+  return null;
 }
 
 export function ScannerView() {
@@ -67,18 +96,18 @@ export function ScannerView() {
   const [plateNotes, setPlateNotes] = useState<string>("");
   const [detectedItems, setDetectedItems] = useState<EditablePlateItem[]>([]);
 
-  // === État Code-Barres ===
+  // === État Code-Barres & QR Code ===
   const [barcodeInput, setBarcodeInput] = useState("");
   const [loadingBarcode, setLoadingBarcode] = useState(false);
   const [barcodeError, setBarcodeError] = useState<string | null>(null);
   const [scannedProduct, setScannedProduct] = useState<FoodItem | null>(null);
+  const [scannedQrText, setScannedQrText] = useState<string | null>(null);
   const [productGrams, setProductGrams] = useState("100");
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const html5QrRef = useRef<Html5QrcodeInstance | null>(null);
+  const handlingScanRef = useRef(false);
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -102,15 +131,20 @@ export function ScannerView() {
   }, []);
 
   const stopCamera = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
+    const instance = html5QrRef.current;
+    html5QrRef.current = null;
+    if (instance) {
+      const cleanup = async () => {
+        try {
+          if (instance.isScanning) {
+            await instance.stop();
+          }
+          instance.clear();
+        } catch {
+          // Ignore already stopped
+        }
+      };
+      void cleanup();
     }
     setCameraActive(false);
   }, []);
@@ -127,6 +161,7 @@ export function ScannerView() {
     }
 
     setBarcodeError(null);
+    setScannedQrText(null);
     setLoadingBarcode(true);
     setScannedProduct(null);
 
@@ -149,78 +184,94 @@ export function ScannerView() {
     }
   }, []);
 
-  async function startBarcodeCamera() {
-    setCameraError(null);
-    const BarcodeDetectorCtor = (
-      window as unknown as {
-        BarcodeDetector?: new (opts: {
-          formats: string[];
-        }) => BarcodeDetectorLike;
-      }
-    ).BarcodeDetector;
+  // Démarre Html5Qrcode dès que le conteneur caméra est monté (compatible iPhone Safari/PWA + Android)
+  useEffect(() => {
+    if (!cameraActive) return;
 
-    if (!navigator.mediaDevices?.getUserMedia) {
+    let cancelled = false;
+    handlingScanRef.current = false;
+
+    async function bootScanner() {
+      try {
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import(
+          "html5-qrcode"
+        );
+        if (cancelled) return;
+
+        const container = document.getElementById(QR_READER_ELEMENT_ID);
+        if (!container) return;
+
+        const scanner = new Html5Qrcode(QR_READER_ELEMENT_ID, {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.DATA_MATRIX,
+          ],
+          verbose: false,
+        }) as unknown as Html5QrcodeInstance;
+
+        html5QrRef.current = scanner;
+
+        await scanner.start(
+          { facingMode: "environment" },
+          {
+            fps: 12,
+            qrbox: { width: 250, height: 170 },
+            disableFlip: false,
+          },
+          (decodedText) => {
+            if (handlingScanRef.current) return;
+            handlingScanRef.current = true;
+            stopCamera();
+
+            const extractedBarcode = extractBarcodeFromScan(decodedText);
+            if (extractedBarcode) {
+              setBarcodeInput(extractedBarcode);
+              void lookupBarcode(extractedBarcode);
+            } else {
+              setScannedQrText(decodedText);
+              setBarcodeError(null);
+              notify("QR Code lu !");
+            }
+          },
+          () => {
+            // Frame sans code détecté : on continue silencieusement
+          },
+        );
+      } catch {
+        if (!cancelled) {
+          setCameraError(
+            "Impossible d'ouvrir la caméra. Vérifie l'autorisation caméra (en HTTPS sur Vercel) ou saisis le code ci-dessous.",
+          );
+          setCameraActive(false);
+        }
+      }
+    }
+
+    void bootScanner();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cameraActive, lookupBarcode, stopCamera]);
+
+  function startBarcodeCamera() {
+    setCameraError(null);
+    setScannedQrText(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
       setCameraError(
-        "Accès caméra non disponible sur ce navigateur. Utilise la saisie du code-barres ci-dessous.",
+        "Accès caméra non disponible sur ce navigateur (nécessite HTTPS sur téléphone).",
       );
       return;
     }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-        audio: false,
-      });
-      streamRef.current = stream;
-      setCameraActive(true);
-
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-        }
-      });
-
-      if (!BarcodeDetectorCtor) {
-        setCameraError(
-          "Détection automatique non supportée par ce navigateur : lis le numéro et saisis-le ci-dessous.",
-        );
-        return;
-      }
-
-      const detector = new BarcodeDetectorCtor({
-        formats: ["ean_13", "ean_8", "upc_a", "upc_e"],
-      });
-
-      const scanLoop = async () => {
-        if (!videoRef.current || !streamRef.current) return;
-        try {
-          if (videoRef.current.readyState >= 2) {
-            const codes = await detector.detect(videoRef.current);
-            const first = codes.find((c) => c.rawValue)?.rawValue;
-            if (first) {
-              setBarcodeInput(first);
-              stopCamera();
-              void lookupBarcode(first);
-              return;
-            }
-          }
-        } catch {
-          // Continue scanning
-        }
-        rafRef.current = requestAnimationFrame(() => {
-          void scanLoop();
-        });
-      };
-
-      rafRef.current = requestAnimationFrame(() => {
-        void scanLoop();
-      });
-    } catch {
-      setCameraError(
-        "Permission caméra refusée ou indisponible. Saisis le code-barres manuellement ci-dessous.",
-      );
-    }
+    setCameraActive(true);
   }
 
   async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
@@ -656,14 +707,11 @@ export function ScannerView() {
                     </button>
                   ) : (
                     <div className="space-y-2">
-                      <div className="relative overflow-hidden rounded-2xl border border-primary/40 bg-black">
-                        <video
-                          ref={videoRef}
-                          playsInline
-                          muted
-                          className="h-56 w-full object-cover"
+                      <div className="overflow-hidden rounded-2xl border border-primary/40 bg-black">
+                        <div
+                          id={QR_READER_ELEMENT_ID}
+                          className="min-h-[260px] w-full"
                         />
-                        <div className="pointer-events-none absolute inset-x-8 top-1/2 h-0.5 -translate-y-1/2 bg-emerald-400 shadow-[0_0_8px_#10b981]" />
                       </div>
                       <button
                         type="button"
@@ -739,6 +787,24 @@ export function ScannerView() {
                 <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-400">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{barcodeError}</span>
+                </div>
+              )}
+
+              {scannedQrText && (
+                <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                  <p className="font-semibold text-primary">QR Code détecté :</p>
+                  {/^https?:\/\//i.test(scannedQrText) ? (
+                    <a
+                      href={scannedQrText}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all font-medium text-foreground underline hover:text-primary"
+                    >
+                      {scannedQrText}
+                    </a>
+                  ) : (
+                    <p className="break-all text-foreground">{scannedQrText}</p>
+                  )}
                 </div>
               )}
             </CardContent>
