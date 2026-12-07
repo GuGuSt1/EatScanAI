@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { callAiModel } from "@/lib/ai-client";
 import { RECIPES_CATALOG } from "@/modules/recipes/catalog";
 
 const mealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack"]);
@@ -9,11 +10,11 @@ const requestSchema = z.object({
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
-        content: z.string().min(1).max(1500),
+        content: z.string().min(1).max(2000),
       }),
     )
     .min(1)
-    .max(20),
+    .max(24),
   todayIso: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   weekDates: z
     .array(
@@ -50,12 +51,12 @@ const updateGoalsActionSchema = z.object({
   type: z.literal("update_goals"),
   patch: z.object({
     mode: z.enum(["deficit", "maintenance", "surplus"]).optional(),
-    targetCalories: z.number().min(1000).max(6000).optional(),
-    targetProteinG: z.number().min(30).max(400).optional(),
-    targetCarbsG: z.number().min(0).max(800).optional(),
-    targetFatG: z.number().min(15).max(300).optional(),
-    targetFiberG: z.number().min(10).max(120).optional(),
-    targetWaterMl: z.number().min(1000).max(6000).optional(),
+    targetCalories: z.coerce.number().min(1000).max(7000).optional(),
+    targetProteinG: z.coerce.number().min(30).max(400).optional(),
+    targetCarbsG: z.coerce.number().min(0).max(1000).optional(),
+    targetFatG: z.coerce.number().min(15).max(300).optional(),
+    targetFiberG: z.coerce.number().min(10).max(120).optional(),
+    targetWaterMl: z.coerce.number().min(1000).max(6000).optional(),
   }),
 });
 
@@ -64,7 +65,7 @@ const replaceMealActionSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   mealType: mealTypeSchema,
   recipeId: z.string().min(1),
-  scaleFactor: z.number().min(0.4).max(2).default(1),
+  scaleFactor: z.coerce.number().min(0.4).max(2.5).default(1),
 });
 
 const addRecipeActionSchema = z.object({
@@ -72,7 +73,7 @@ const addRecipeActionSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   mealType: mealTypeSchema,
   recipeId: z.string().min(1),
-  scaleFactor: z.number().min(0.4).max(2).default(1),
+  scaleFactor: z.coerce.number().min(0.4).max(2.5).default(1),
 });
 
 const clearMealActionSchema = z.object({
@@ -96,7 +97,7 @@ const regenerateWeekActionSchema = z.object({
           z.object({
             mealType: mealTypeSchema,
             recipeId: z.string().min(1),
-            scaleFactor: z.number().min(0.4).max(2).default(1),
+            scaleFactor: z.coerce.number().min(0.4).max(2.5).default(1),
           }),
         ),
       }),
@@ -116,9 +117,21 @@ const actionSchema = z.discriminatedUnion("type", [
 
 export type ProgramCoachAction = z.infer<typeof actionSchema>;
 
+export interface ProgramCoachProposal {
+  summary: string;
+  actions: ProgramCoachAction[];
+}
+
 const aiResponseSchema = z.object({
   reply: z.string().min(1),
-  actions: z.array(actionSchema).max(12).default([]),
+  applyImmediately: z.boolean().optional().default(false),
+  proposal: z
+    .object({
+      summary: z.string().min(1),
+      actions: z.array(actionSchema).min(1).max(12),
+    })
+    .nullable()
+    .optional(),
 });
 
 function extractJson(rawText: string): unknown {
@@ -137,99 +150,37 @@ function extractJson(rawText: string): unknown {
   }
 }
 
-/**
- * Fallback local si Gemini est indisponible : comprend les commandes courantes
- * (calories, protéines, eau, mode déficit/maintien/surplus, vider aujourd'hui).
- */
-function runLocalFallback(
-  lastUserText: string,
-  todayIso: string,
-  goals: z.infer<typeof requestSchema>["goals"],
-): { reply: string; actions: ProgramCoachAction[] } {
-  const text = lastUserText
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-
-  const patch: z.infer<typeof updateGoalsActionSchema>["patch"] = {};
-  const actions: ProgramCoachAction[] = [];
-  const changes: string[] = [];
-
-  const kcalMatch = text.match(/(\d{3,4})\s*(kcal|cal)/);
-  if (kcalMatch) {
-    const val = Math.max(1100, Math.min(5500, Number(kcalMatch[1])));
-    patch.targetCalories = val;
-    changes.push(`${val} kcal/j`);
-  }
-
-  const protMatch = text.match(/(\d{2,3})\s*g?\s*(de\s*)?(prot|proteine)/);
-  if (protMatch) {
-    const val = Math.max(40, Math.min(350, Number(protMatch[1])));
-    patch.targetProteinG = val;
-    changes.push(`${val} g de protéines`);
-  }
-
-  const waterLMatch = text.match(/(\d(?:[.,]\d)?)\s*(l|litre)/);
-  if (waterLMatch) {
-    const ml = Math.round(
-      Math.max(1, Math.min(6, Number(waterLMatch[1]!.replace(",", ".")))) *
-        1000,
-    );
-    patch.targetWaterMl = ml;
-    changes.push(`${(ml / 1000).toFixed(1)} L d'eau`);
-  }
-
-  if (text.includes("prise de masse") || text.includes("surplus")) {
-    patch.mode = "surplus";
-    if (!patch.targetCalories && goals.mode !== "surplus") {
-      patch.targetCalories = Math.min(4500, goals.targetCalories + 300);
-    }
-    changes.push("mode Prise de masse");
-  } else if (
-    text.includes("seche") ||
-    text.includes("regime") ||
-    text.includes("deficit") ||
-    text.includes("perdre")
-  ) {
-    patch.mode = "deficit";
-    if (!patch.targetCalories && goals.mode !== "deficit") {
-      patch.targetCalories = Math.max(1300, goals.targetCalories - 250);
-    }
-    changes.push("mode Déficit calorique");
-  } else if (text.includes("maintien")) {
-    patch.mode = "maintenance";
-    changes.push("mode Maintien");
-  }
-
-  if (Object.keys(patch).length > 0) {
-    actions.push({ type: "update_goals", patch });
-  }
-
-  if (
-    (text.includes("vide") || text.includes("supprime") || text.includes("efface")) &&
-    (text.includes("aujourd") || text.includes("plan"))
-  ) {
-    actions.push({ type: "clear_day", date: todayIso });
-    changes.push("plan d'aujourd'hui vidé");
-  }
-
-  if (actions.length > 0) {
-    return {
-      reply: `C'est appliqué directement sur ton programme : ${changes.join(", ")}. Dis-moi si tu veux ajuster autre chose !`,
-      actions,
-    };
-  }
-
-  return {
-    reply:
-      "Je peux modifier ton programme directement ! Essaie par exemple : « Passe mon objectif à 1900 kcal et 150g de protéines », « Passe en prise de masse », ou « Remplace mon dîner d'aujourd'hui par un plat plus léger ».",
-    actions: [],
-  };
+function filterValidActions(
+  actions: ProgramCoachAction[],
+  validRecipeIds: Set<string>,
+): ProgramCoachAction[] {
+  return actions
+    .map((action) => {
+      if (
+        action.type === "replace_meal" ||
+        action.type === "add_recipe_to_plan"
+      ) {
+        return validRecipeIds.has(action.recipeId) ? action : null;
+      }
+      if (action.type === "regenerate_week") {
+        const cleanDays = action.days
+          .map((d) => ({
+            date: d.date,
+            meals: d.meals.filter((m) => validRecipeIds.has(m.recipeId)),
+          }))
+          .filter((d) => d.meals.length > 0);
+        return cleanDays.length > 0 ? { ...action, days: cleanDays } : null;
+      }
+      return action;
+    })
+    .filter((a): a is ProgramCoachAction => a !== null);
 }
 
 /**
- * Coach Programme IA conversationnel capable d'exécuter directement des modifications
- * sur les objectifs journaliers et le plan de la semaine de l'utilisateur.
+ * Agent Coach Programme IA conversationnel :
+ * - Tient de vraies discussions naturelles sur la nutrition, le métabolisme, le sport et les repas.
+ * - Propose des ajustements concrets (proposal) SANS modifier tout seul sans accord.
+ * - N'applique les modifications que lorsque l'utilisateur confirme ("oui" ou clic sur le bouton).
  */
 export async function POST(request: Request) {
   let body: unknown;
@@ -256,128 +207,107 @@ export async function POST(request: Request) {
     dietaryPreferences,
   } = parsed.data;
 
-  const lastUserMsg =
-    [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
   const validRecipeIds = new Set(RECIPES_CATALOG.map((r) => r.id));
 
-  if (apiKey) {
-    const compactCatalog = RECIPES_CATALOG.map((r) => ({
-      id: r.id,
-      name: r.name,
-      mealType: r.mealType,
-      kcal: r.totalNutrition.calories,
-      p: r.totalNutrition.protein,
-      tags: r.tags,
-    }));
+  const compactCatalog = RECIPES_CATALOG.map((r) => ({
+    id: r.id,
+    name: r.name,
+    mealType: r.mealType,
+    kcal: r.totalNutrition.calories,
+    p: r.totalNutrition.protein,
+    tags: r.tags,
+  }));
 
-    const systemPrompt = `Tu es le Coach Programme IA intégré d'EatScanAI.
-Tu peux discuter naturellement en français avec l'utilisateur ET modifier directement son programme (objectifs journaliers et plan de la semaine) en renvoyant des actions structurées qui seront exécutées immédiatement dans l'application.
+  const systemPrompt = `Tu es un vrai coach diététicien-nutritionniste humain, bienveillant et expert, intégré dans EatScanAI.
+Tu tiens de VRAIES discussions naturelles en français avec l'utilisateur : tu écoutes sa situation, tu analyses son métabolisme/entraînement/faim/objectifs, tu poses des questions pertinentes si besoin, et tu lui proposes des ajustements réfléchis.
 
-Contexte actuel :
+RÈGLE D'OR (TRÈS IMPORTANT) :
+- Ne modifie JAMAIS le programme sans l'accord explicite de l'utilisateur !
+- Quand tu identifies une modification utile (objectifs calories/macros/mode ou changement dans son plan de repas), mets "applyImmediately": false et renseigne "proposal": { "summary": "...", "actions": [...] }, puis demande-lui naturellement à la fin de ta réponse s'il veut que tu appliques cette modification (ex. « Tu veux que j'applique cet ajustement ? »).
+- Si l'utilisateur vient de répondre clairement « oui / vas-y / ok / applique / d'accord » à une proposition que tu as faite juste avant dans la conversation, mets "applyImmediately": true avec les actions correspondantes dans "proposal".
+- Si tu es simplement en train de discuter, conseiller ou poser une question avant de proposer un changement, mets "proposal": null et "applyImmediately": false.
+- Fais preuve de bon sens nutritionnel ! Par exemple, si quelqu'un dit « je ne prends plus de poids à 4000 kcal », c'est un objectif de PRISE DE MASSE (surplus, ex. 4300 kcal), jamais un déficit !
+
+Contexte actuel de l'utilisateur :
 - Aujourd'hui : ${todayIso}
-- Jours de la semaine affichée : ${JSON.stringify(weekDates)}
+- Jours de la semaine : ${JSON.stringify(weekDates)}
 - Objectifs actuels : ${JSON.stringify(goals)}
 - Préférences alimentaires : ${dietaryPreferences.join(", ")}
 - Plan actuel de la semaine : ${JSON.stringify(plannedSummary)}
-- Catalogue de recettes disponibles (utilise UNIQUEMENT ces recipeId) : ${JSON.stringify(compactCatalog)}
+- Catalogue de recettes (utilise UNIQUEMENT ces recipeId) : ${JSON.stringify(compactCatalog)}
 
-Règles importantes :
-1. Si l'utilisateur demande de modifier ses calories, macros, eau ou mode (deficit / maintenance / surplus), renvoie une action "update_goals" avec des valeurs cohérentes (si tu changes les calories ou le mode, adapte aussi les macros proportionnellement si pertinent).
-2. Si l'utilisateur demande de remplacer ou ajouter un repas précis (ex: "dîner d'aujourd'hui", "déjeuner de demain"), utilise "replace_meal" ou "add_recipe_to_plan" avec un recipeId du catalogue ci-dessus et un scaleFactor adapté (0.6 à 1.5).
-3. Si l'utilisateur demande de refaire toute sa semaine (ex: "passe ma semaine en végétarien", "sans poisson", "plus protéiné"), utilise "regenerate_week" sur les jours de weekDates.
-4. Si l'utilisateur pose juste une question sans demander de changement, renvoie "actions": [].
-5. Réponds UNIQUEMENT en JSON valide (sans markdown) :
+Types d'actions autorisées dans proposal.actions :
+1. { "type": "update_goals", "patch": { "mode"?: "deficit"|"maintenance"|"surplus", "targetCalories"?: number, "targetProteinG"?: number, "targetCarbsG"?: number, "targetFatG"?: number, "targetFiberG"?: number, "targetWaterMl"?: number } }
+2. { "type": "replace_meal", "date": "YYYY-MM-DD", "mealType": "breakfast"|"lunch"|"dinner"|"snack", "recipeId": "...", "scaleFactor": 1.0 }
+3. { "type": "add_recipe_to_plan", "date": "YYYY-MM-DD", "mealType": "...", "recipeId": "...", "scaleFactor": 1.0 }
+4. { "type": "clear_meal", "date": "YYYY-MM-DD", "mealType": "..." }
+5. { "type": "clear_day", "date": "YYYY-MM-DD" }
+6. { "type": "regenerate_week", "days": [{ "date": "YYYY-MM-DD", "meals": [{ "mealType": "...", "recipeId": "...", "scaleFactor": 1.0 }] }] }
+
+Réponds UNIQUEMENT en JSON valide (sans texte autour ni balises markdown) :
 {
-  "reply": "Réponse claire, chaleureuse et concise en français expliquant exactement ce que tu viens de modifier",
-  "actions": [
-    { "type": "update_goals", "patch": { "targetCalories": 1900, "targetProteinG": 150 } },
-    { "type": "replace_meal", "date": "${todayIso}", "mealType": "dinner", "recipeId": "...", "scaleFactor": 1.0 }
-  ]
+  "reply": "Ta réponse naturelle de coach en français (2 à 5 phrases claires, humaines et précises)",
+  "applyImmediately": false,
+  "proposal": {
+    "summary": "Résumé court de ce qui sera modifié (ex: Prise de masse • 4300 kcal/j • P 170g • G 560g • L 120g)",
+    "actions": [ ... ]
+  }
 }`;
 
-    const historyText = messages
-      .map((m) => `${m.role === "user" ? "Utilisateur" : "Coach IA"} : ${m.content}`)
-      .join("\n");
+  const aiResult = await callAiModel({
+    systemPrompt,
+    messages,
+    jsonMode: true,
+    temperature: 0.45,
+    timeoutMs: 22000,
+  });
 
+  if (aiResult?.text) {
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: `${systemPrompt}\n\nHistorique de la conversation :\n${historyText}`,
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.3,
-            },
-          }),
-          signal: AbortSignal.timeout(20000),
-        },
-      );
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawText) {
-          const validated = aiResponseSchema.safeParse(extractJson(rawText));
-          if (validated.success) {
-            // Filtre les actions contenant un recipeId invalide
-            const safeActions = validated.data.actions
-              .map((action) => {
-                if (
-                  action.type === "replace_meal" ||
-                  action.type === "add_recipe_to_plan"
-                ) {
-                  return validRecipeIds.has(action.recipeId) ? action : null;
-                }
-                if (action.type === "regenerate_week") {
-                  const cleanDays = action.days
-                    .map((d) => ({
-                      date: d.date,
-                      meals: d.meals.filter((m) =>
-                        validRecipeIds.has(m.recipeId),
-                      ),
-                    }))
-                    .filter((d) => d.meals.length > 0);
-                  return cleanDays.length > 0
-                    ? { ...action, days: cleanDays }
-                    : null;
-                }
-                return action;
-              })
-              .filter((a): a is ProgramCoachAction => a !== null);
-
-            return NextResponse.json({
-              engine: "gemini",
-              reply: validated.data.reply,
-              actions: safeActions,
-            });
+      const validated = aiResponseSchema.safeParse(extractJson(aiResult.text));
+      if (validated.success) {
+        let cleanProposal: ProgramCoachProposal | null = null;
+        if (validated.data.proposal) {
+          const validActions = filterValidActions(
+            validated.data.proposal.actions,
+            validRecipeIds,
+          );
+          if (validActions.length > 0) {
+            cleanProposal = {
+              summary: validated.data.proposal.summary,
+              actions: validActions,
+            };
           }
         }
+
+        return NextResponse.json({
+          engine: aiResult.provider,
+          reply: validated.data.reply,
+          applyImmediately: Boolean(
+            validated.data.applyImmediately && cleanProposal,
+          ),
+          proposal: cleanProposal,
+        });
       }
     } catch {
-      // Bascule sur le fallback local ci-dessous
+      // Si le modèle a répondu en texte libre (non JSON), on renvoie directement sa vraie réponse conversationnelle !
+      const plainText = aiResult.text.trim();
+      if (plainText.length > 0 && !plainText.startsWith("{")) {
+        return NextResponse.json({
+          engine: aiResult.provider,
+          reply: plainText,
+          applyImmediately: false,
+          proposal: null,
+        });
+      }
     }
   }
 
-  const local = runLocalFallback(lastUserMsg, todayIso, goals);
-  return NextResponse.json({
-    engine: "local",
-    ...local,
-  });
+  return NextResponse.json(
+    {
+      error:
+        "Le Coach IA n'a pas pu joindre le modèle en ligne pour le moment. Vérifie ta clé API dans .env.local et réessaie.",
+    },
+    { status: 503 },
+  );
 }

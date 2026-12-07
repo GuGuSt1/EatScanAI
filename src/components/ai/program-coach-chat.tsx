@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
   Bot,
+  Check,
   CheckCircle2,
   Loader2,
   RotateCcw,
@@ -11,8 +12,11 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { ProgramCoachAction } from "@/app/api/ai/program-chat/route";
-import { MEAL_TYPES, useDiary, type MealType } from "@/modules/diary";
+import type {
+  ProgramCoachAction,
+  ProgramCoachProposal,
+} from "@/app/api/ai/program-chat/route";
+import { useDiary, type MealType } from "@/modules/diary";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
   getWeekDays,
@@ -27,13 +31,15 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   appliedLabels?: string[];
+  proposal?: ProgramCoachProposal | null;
+  proposalStatus?: "pending" | "accepted" | "declined";
 }
 
 const QUICK_PROMPTS = [
-  "Passe mon objectif à 1900 kcal et 150g de protéines",
-  "Remplace mon dîner d'aujourd'hui par un plat plus léger",
-  "Passe mon programme en prise de masse",
-  "Adapte ma semaine sans poisson",
+  "Je ne prends plus de poids malgré mes calories, que me conseilles-tu ?",
+  "J'ai souvent faim le soir, comment ajuster mon programme ?",
+  "Je veux sécher sans perdre de muscle",
+  "Peux-tu adapter ma semaine sans poisson ?",
 ];
 
 const MEAL_LABEL_MAP: Record<MealType, string> = {
@@ -48,6 +54,11 @@ const MODE_LABEL_MAP = {
   maintenance: "Maintien",
   surplus: "Prise de masse",
 } as const;
+
+const YES_REGEX =
+  /^(oui|ouais|ok|okay|d'?accord|vas-y|vasy|go|applique|appliquer|yes|je veux bien|parfait|c'?est bon|fais-le|fais le|valide|valider)[.!?\s]*$/i;
+const NO_REGEX =
+  /^(non|nan|nope|pas besoin|annule|annuler|laisse tomber|non merci)[.!?\s]*$/i;
 
 export function ProgramCoachChat() {
   const pathname = usePathname();
@@ -70,7 +81,7 @@ export function ProgramCoachChat() {
       id: "welcome",
       role: "assistant",
       content:
-        "Salut ! Je suis ton Coach IA. Dis-moi ce que tu veux changer (calories, macros, mode sèche/prise de masse, remplacer un repas ou refaire ta semaine) et je modifie ton programme directement.",
+        "Salut ! Je suis ton Coach Nutrition IA. On peut discuter de ton objectif, ton métabolisme, ta faim ou tes repas — et si un ajustement est utile, je te le proposerai avant de le modifier.",
     },
   ]);
 
@@ -87,7 +98,6 @@ export function ProgramCoachChat() {
     }
   }, [messages, open, sending]);
 
-  // Masqué sur login et onboarding
   if (pathname === "/login" || pathname === "/onboarding") {
     return null;
   }
@@ -189,9 +199,93 @@ export function ProgramCoachChat() {
     return applied;
   }
 
+  function handleAcceptProposal(messageId: string, proposal: ProgramCoachProposal) {
+    const appliedLabels = executeActions(proposal.actions);
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.id === messageId ? { ...m, proposalStatus: "accepted" as const } : m,
+      ),
+      {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: "C'est fait ! J'ai appliqué ces modifications à ton programme.",
+        appliedLabels,
+      },
+    ]);
+  }
+
+  function handleDeclineProposal(messageId: string) {
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        m.id === messageId ? { ...m, proposalStatus: "declined" as const } : m,
+      ),
+      {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content:
+          "Pas de souci, je ne touche à rien ! Dis-moi si tu veux qu'on ajuste différemment.",
+      },
+    ]);
+  }
+
   async function sendMessage(rawText?: string) {
     const text = (rawText ?? input).trim();
     if (!text || sending) return;
+
+    // Si une proposition est en attente et que l'utilisateur répond directement "oui" ou "non"
+    const pendingMsg = [...messages]
+      .reverse()
+      .find((m) => m.proposal && m.proposalStatus === "pending");
+
+    if (pendingMsg?.proposal && YES_REGEX.test(text)) {
+      const userMsg: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: text,
+      };
+      const appliedLabels = executeActions(pendingMsg.proposal.actions);
+      setInput("");
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === pendingMsg.id
+            ? { ...m, proposalStatus: "accepted" as const }
+            : m,
+        ),
+        userMsg,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content:
+            "Parfait, c'est appliqué directement sur ton programme ! Tu veux ajuster autre chose ?",
+          appliedLabels,
+        },
+      ]);
+      return;
+    }
+
+    if (pendingMsg?.proposal && NO_REGEX.test(text)) {
+      const userMsg: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: text,
+      };
+      setInput("");
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === pendingMsg.id
+            ? { ...m, proposalStatus: "declined" as const }
+            : m,
+        ),
+        userMsg,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content:
+            "Compris, je laisse ton programme tel quel. Qu'est-ce que tu préférerais faire ?",
+        },
+      ]);
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
@@ -204,9 +298,11 @@ export function ProgramCoachChat() {
     setInput("");
     setSending(true);
 
-    // Résumé compact du plan de la semaine pour le contexte IA
     const weekSet = new Set(weekDays.map((d) => d.iso));
-    const summaryMap = new Map<string, { date: string; mealType: MealType; items: string[] }>();
+    const summaryMap = new Map<
+      string,
+      { date: string; mealType: MealType; items: string[] }
+    >();
     for (const item of plannedItems) {
       if (!weekSet.has(item.date)) continue;
       const key = `${item.date}:${item.mealType}`;
@@ -215,7 +311,9 @@ export function ProgramCoachChat() {
         mealType: item.mealType,
         items: [],
       };
-      existing.items.push(`${item.food.name} (${item.quantityGrams}${item.food.baseUnit})`);
+      existing.items.push(
+        `${item.food.name} (${item.quantityGrams}${item.food.baseUnit})`,
+      );
       summaryMap.set(key, existing);
     }
 
@@ -226,7 +324,7 @@ export function ProgramCoachChat() {
         body: JSON.stringify({
           messages: nextHistory
             .filter((m) => m.id !== "welcome")
-            .slice(-12)
+            .slice(-16)
             .map((m) => ({ role: m.role, content: m.content })),
           todayIso: todayIso || "2026-12-07",
           weekDates: weekDays.map((d) => ({
@@ -241,7 +339,8 @@ export function ProgramCoachChat() {
 
       const data = (await res.json()) as {
         reply?: string;
-        actions?: ProgramCoachAction[];
+        applyImmediately?: boolean;
+        proposal?: ProgramCoachProposal | null;
         error?: string;
       };
 
@@ -256,12 +355,8 @@ export function ProgramCoachChat() {
               "Désolé, je n'ai pas pu traiter ta demande. Réessaie dans un instant.",
           },
         ]);
-      } else {
-        const appliedLabels =
-          Array.isArray(data.actions) && data.actions.length > 0
-            ? executeActions(data.actions)
-            : [];
-
+      } else if (data.applyImmediately && data.proposal) {
+        const appliedLabels = executeActions(data.proposal.actions);
         setMessages((prev) => [
           ...prev,
           {
@@ -269,6 +364,17 @@ export function ProgramCoachChat() {
             role: "assistant",
             content: data.reply!,
             appliedLabels,
+          },
+        ]);
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: data.reply!,
+            proposal: data.proposal ?? null,
+            proposalStatus: data.proposal ? "pending" : undefined,
           },
         ]);
       }
@@ -292,14 +398,13 @@ export function ProgramCoachChat() {
         id: "welcome",
         role: "assistant",
         content:
-          "Conversation réinitialisée ! Que souhaites-tu ajuster dans ton programme ?",
+          "Conversation réinitialisée ! De quoi veux-tu discuter pour ton programme ?",
       },
     ]);
   }
 
   return (
     <>
-      {/* Bouton flottant discret */}
       {!open && (
         <button
           type="button"
@@ -312,9 +417,8 @@ export function ProgramCoachChat() {
         </button>
       )}
 
-      {/* Fenêtre de chat Coach Programme IA */}
       {open && (
-        <div className="fixed bottom-20 right-4 z-50 flex h-[520px] max-h-[76vh] w-[370px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl md:bottom-6 md:right-6">
+        <div className="fixed bottom-20 right-4 z-50 flex h-[540px] max-h-[78vh] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl md:bottom-6 md:right-6">
           {/* En-tête */}
           <div className="flex items-center justify-between gap-2 border-b border-border bg-primary/5 px-4 py-3">
             <div className="flex items-center gap-2.5">
@@ -326,7 +430,7 @@ export function ProgramCoachChat() {
                   Coach Programme IA
                 </h2>
                 <p className="text-[11px] text-muted-foreground">
-                  Modifie tes objectifs &amp; ton plan en direct
+                  Discute librement • valide avant modification
                 </p>
               </div>
             </div>
@@ -367,7 +471,7 @@ export function ProgramCoachChat() {
               >
                 <div
                   className={cn(
-                    "max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
+                    "max-w-[90%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed",
                     msg.role === "user"
                       ? "rounded-br-sm bg-primary text-primary-foreground"
                       : "rounded-bl-sm border border-border bg-background text-foreground",
@@ -375,6 +479,42 @@ export function ProgramCoachChat() {
                 >
                   {msg.content}
                 </div>
+
+                {/* Carte de proposition en attente de validation */}
+                {msg.proposal && msg.proposalStatus === "pending" && (
+                  <div className="w-[92%] space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                    <div className="flex items-center gap-1.5 font-semibold text-primary">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>Proposition de modification</span>
+                    </div>
+                    <p className="text-foreground">{msg.proposal.summary}</p>
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAcceptProposal(msg.id, msg.proposal!)
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Oui, appliquer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeclineProposal(msg.id)}
+                        className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        Non merci
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {msg.proposal && msg.proposalStatus === "declined" && (
+                  <span className="text-[11px] italic text-muted-foreground">
+                    Proposition refusée
+                  </span>
+                )}
 
                 {msg.appliedLabels && msg.appliedLabels.length > 0 && (
                   <div className="flex max-w-[92%] flex-col gap-1">
@@ -395,15 +535,14 @@ export function ProgramCoachChat() {
             {sending && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                <span>Le Coach IA ajuste ton programme...</span>
+                <span>Le Coach IA réfléchit...</span>
               </div>
             )}
 
-            {/* Suggestions rapides au début */}
             {messages.length === 1 && !sending && (
               <div className="space-y-1.5 pt-2">
                 <p className="text-[11px] font-medium text-muted-foreground">
-                  Exemples de demandes :
+                  Exemples pour démarrer :
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_PROMPTS.map((q) => (
@@ -433,7 +572,7 @@ export function ProgramCoachChat() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Ex : passe à 1850 kcal, change mon ${MEAL_TYPES[2]!.label.toLowerCase()}...`}
+              placeholder="Discute avec ton Coach IA (ou réponds oui)..."
               disabled={sending}
               className="flex-1 rounded-xl border border-border bg-card px-3 py-2 text-xs outline-none placeholder:text-muted-foreground focus:border-primary disabled:opacity-60"
             />

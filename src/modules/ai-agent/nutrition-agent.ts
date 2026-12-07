@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { callAiModel } from "@/lib/ai-client";
 import {
   fetchOpenFoodFactsByBarcode,
   searchOpenFoodFacts,
@@ -404,11 +405,15 @@ export async function runNutritionEnrichmentAgent(
     }
   }
 
-  // Étape 3 : Enrichissement par l'agent Gemini (complétion 38 nutriments + fiche diététique)
+  // Étape 3 : Enrichissement par l'agent IA unifié (Vertex / Gemini / Neon Gateway)
   const missingAfterOff = detectMissingNutrients(profile);
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const hasAnyAiConfig = Boolean(
+    process.env.GEMINI_API_KEY?.trim() ||
+      (process.env.NEON_AI_GATEWAY_BASE_URL?.trim() &&
+        process.env.NEON_AI_GATEWAY_TOKEN?.trim()),
+  );
 
-  if (apiKey) {
+  if (hasAnyAiConfig) {
     try {
       const prompt = `Tu es un agent diététicien-nutritionniste expert (référentiels ANSES Ciqual, USDA et tables officielles France).
 Analyse cet aliment/boisson/plat :
@@ -441,29 +446,17 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
   "coachTip": "1 conseil pratique et actionnable"
 }`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
-          }),
-          signal: AbortSignal.timeout(18000),
-        },
-      );
+      const aiRes = await callAiModel({
+        systemPrompt:
+          "Tu es un diététicien-nutritionniste expert. Réponds uniquement en JSON valide.",
+        messages: [{ role: "user", content: prompt }],
+        jsonMode: true,
+        temperature: 0.2,
+        timeoutMs: 18000,
+      });
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (aiRes?.text) {
+        const rawText = aiRes.text;
         if (rawText) {
           const parsed = tolerantGeminiSchema.safeParse(
             extractJsonObject(rawText),
@@ -479,7 +472,7 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
             profile = merged;
             newlyFilled.forEach((k) => allNewlyFilled.add(k));
             agentSteps.push(
-              `Gemini 2.5 Flash : +${newlyFilled.length} micronutriment(s) complété(s)`,
+              `Agent IA (${aiRes.provider}) : +${newlyFilled.length} micronutriment(s) complété(s)`,
             );
 
             const isAlcohol = isAlcoholicProduct(request, profile);
