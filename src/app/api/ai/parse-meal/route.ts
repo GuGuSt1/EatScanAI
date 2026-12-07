@@ -8,11 +8,18 @@ import {
 } from "@/modules/foods";
 import { emptyFoodNutrition } from "@/modules/nutrition";
 
-const requestSchema = z.object({
-  text: z.string().trim().min(2).max(400),
-});
+const requestSchema = z
+  .object({
+    text: z.string().trim().min(2).max(400).optional(),
+    audioBase64: z.string().min(100).max(12_000_000).optional(),
+    mimeType: z.string().trim().max(80).optional(),
+  })
+  .refine((d) => Boolean(d.text || d.audioBase64), {
+    message: "Enregistrement vocal ou texte requis.",
+  });
 
 const aiParsedMealSchema = z.object({
+  transcript: z.string().optional().nullable(),
   mealType: z
     .enum(["breakfast", "lunch", "dinner", "snack"])
     .nullable()
@@ -22,12 +29,12 @@ const aiParsedMealSchema = z.object({
       z.object({
         searchQuery: z.string().min(1),
         displayName: z.string().min(1),
-        quantityGrams: z.number().positive(),
+        quantityGrams: z.coerce.number().positive(),
         fallbackPer100g: z.object({
-          calories: z.number().min(0),
-          protein: z.number().min(0),
-          carbs: z.number().min(0),
-          fat: z.number().min(0),
+          calories: z.coerce.number().min(0),
+          protein: z.coerce.number().min(0),
+          carbs: z.coerce.number().min(0),
+          fat: z.coerce.number().min(0),
         }),
       }),
     )
@@ -136,16 +143,36 @@ export async function POST(request: Request) {
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const isAudio = Boolean(parsed.data.audioBase64);
 
   if (apiKey) {
-    const prompt = `Tu es un agent d'extraction alimentaire pour EatScanAI.
+    const prompt = isAudio
+      ? `Tu es l'assistant vocal alimentaire d'EatScanAI (façon Siri).
+Écoute cet enregistrement vocal en français, transcris exactement ce que l'utilisateur a dit dans "transcript", puis extrais chaque aliment ou boisson mentionné avec son grammage réaliste (en g ou ml : ex. 1 œuf = 60g, 1 banane = 120g, 1 Big Mac = 219g, 1 canette = 330ml, 1 pomme = 150g).
+Si un moment de la journée est mentionné ("ce matin", "midi", "ce soir", "goûter"), indique mealType ("breakfast" | "lunch" | "dinner" | "snack"), sinon null.
+
+Réponds UNIQUEMENT en JSON valide sans markdown :
+{
+  "transcript": "Transcription exacte en français de ce que l'utilisateur a dit",
+  "mealType": "breakfast" | "lunch" | "dinner" | "snack" | null,
+  "items": [
+    {
+      "searchQuery": "mot-clé court pour chercher en base (ex: Big Mac, oeuf, flocons avoine, coca zero)",
+      "displayName": "Nom propre en français",
+      "quantityGrams": 150,
+      "fallbackPer100g": { "calories": 150, "protein": 10, "carbs": 15, "fat": 5 }
+    }
+  ]
+}`
+      : `Tu es un agent d'extraction alimentaire pour EatScanAI.
 Analyse cette phrase de l'utilisateur en français : "${parsed.data.text}"
 
 Extrais chaque aliment ou boisson mentionné avec son grammage réaliste (en g ou ml : ex. 1 œuf = 60g, 1 banane = 120g, 1 Big Mac = 219g, 1 canette = 330ml, 1 pomme = 150g).
 Si un moment de la journée est mentionné ("ce matin", "midi", "ce soir", "goûter"), indique mealType ("breakfast" | "lunch" | "dinner" | "snack"), sinon null.
 
-Réponds UNIQUEMENT en JSON valide :
+Réponds UNIQUEMENT en JSON valide sans markdown :
 {
+  "transcript": "${parsed.data.text}",
   "mealType": "breakfast" | "lunch" | "dinner" | "snack" | null,
   "items": [
     {
@@ -157,6 +184,24 @@ Réponds UNIQUEMENT en JSON valide :
   ]
 }`;
 
+    const cleanMime = (parsed.data.mimeType ?? "audio/mp4")
+      .split(";")[0]!
+      .trim();
+
+    const parts: Array<
+      { text: string } | { inlineData: { mimeType: string; data: string } }
+    > = isAudio
+      ? [
+          {
+            inlineData: {
+              mimeType: cleanMime || "audio/mp4",
+              data: parsed.data.audioBase64!,
+            },
+          },
+          { text: prompt },
+        ]
+      : [{ text: prompt }];
+
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -164,13 +209,13 @@ Réponds UNIQUEMENT en JSON valide :
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            contents: [{ parts }],
             generationConfig: {
               responseMimeType: "application/json",
               temperature: 0.1,
             },
           }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(22000),
         },
       );
 
@@ -182,13 +227,19 @@ Réponds UNIQUEMENT en JSON valide :
         };
         const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (rawText) {
-          const validated = aiParsedMealSchema.safeParse(JSON.parse(rawText));
+          const cleaned = rawText
+            .trim()
+            .replace(/^```(?:json)?\s*/i, "")
+            .replace(/```$/i, "")
+            .trim();
+          const validated = aiParsedMealSchema.safeParse(JSON.parse(cleaned));
           if (validated.success) {
             const resolved = await Promise.all(
               validated.data.items.map(resolveExtractedFood),
             );
             return NextResponse.json({
               engine: "gemini",
+              transcript: validated.data.transcript ?? parsed.data.text ?? null,
               mealType: validated.data.mealType ?? null,
               items: resolved,
             });
@@ -196,8 +247,18 @@ Réponds UNIQUEMENT en JSON valide :
         }
       }
     } catch {
-      // Fallback parseur local ci-dessous
+      // Fallback parseur local ci-dessous si texte
     }
+  }
+
+  if (!parsed.data.text) {
+    return NextResponse.json(
+      {
+        error:
+          "Je n'ai pas réussi à comprendre l'audio. Parle bien distinctement près du micro et réessaie.",
+      },
+      { status: 422 },
+    );
   }
 
   // Fallback parseur local simple (sépare par virgules / "et" / "+")

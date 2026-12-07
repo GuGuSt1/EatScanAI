@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   Loader2,
   Mic,
-  MicOff,
-  Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -14,7 +14,6 @@ import { MEAL_TYPES, type MealType } from "@/modules/diary";
 import type { FoodItem } from "@/modules/foods";
 import type { ParsedMealResolvedItem } from "@/app/api/ai/parse-meal/route";
 import { scaleNutrition } from "@/modules/nutrition";
-import { cn } from "@/lib/utils";
 
 interface QuickNlMealBarProps {
   selectedDate: string;
@@ -27,120 +26,223 @@ interface QuickNlMealBarProps {
   }) => void;
 }
 
-interface SpeechRecognitionEventLike {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === "undefined") return "audio/mp4";
+  const candidates = [
+    "audio/mp4",
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/aac",
+    "audio/ogg",
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return "";
 }
 
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Lecture audio impossible"));
+    reader.readAsDataURL(blob);
+  });
 }
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+function formatSeconds(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
+/**
+ * Assistant vocal façon Siri (MOBILE UNIQUEMENT — désactivé sur PC, aucune saisie clavier).
+ * Enregistre directement la voix via MediaRecorder (iPhone Safari/PWA + Android)
+ * et envoie l'audio nativement à Gemini 3.5 Flash pour transcription + extraction des aliments.
+ */
 export function QuickNlMealBar({
   selectedDate,
   defaultMealType,
   onAddFood,
 }: QuickNlMealBarProps) {
-  const [text, setText] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [listening, setListening] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [siriOpen, setSiriOpen] = useState(false);
+  const [phase, setPhase] = useState<"listening" | "analyzing">("listening");
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [transcript, setTranscript] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [items, setItems] = useState<ParsedMealResolvedItem[]>([]);
   const [mealType, setMealType] = useState<MealType>(defaultMealType);
   const [addedFeedback, setAddedFeedback] = useState(false);
 
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const cancelledRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  function toggleVoiceDictation() {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
+  // Détection mobile (totalement désactivé sur PC)
+  useEffect(() => {
+    const check = () => {
+      const ua = navigator.userAgent || "";
+      const mobileUa = /iPhone|iPad|iPod|Android|Mobile/i.test(ua);
+      const narrow = window.innerWidth < 768;
+      setIsMobile(mobileUa || narrow);
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+
+  function stopTracks() {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
     }
-
-    const w = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
-
-    if (!Ctor) {
-      setError(
-        "La dictée vocale directe n'est pas supportée sur ce navigateur (sur iPhone, tu peux utiliser le micro du clavier iOS).",
-      );
-      return;
-    }
-
-    setError(null);
-    const recognition = new Ctor();
-    recognition.lang = "fr-FR";
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
-      if (transcript) {
-        setText((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-    };
-    recognition.onerror = () => {
-      setListening(false);
-    };
-    recognition.onend = () => {
-      setListening(false);
-    };
-
-    recognitionRef.current = recognition;
-    setListening(true);
-    try {
-      recognition.start();
-    } catch {
-      setListening(false);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
   }
 
-  async function handleParse(e?: React.FormEvent) {
-    e?.preventDefault();
-    const cleaned = text.trim();
-    if (cleaned.length < 2) return;
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      stopTracks();
+    };
+  }, []);
 
-    setLoading(true);
-    setError(null);
-    setAddedFeedback(false);
-
+  async function analyzeRecordedAudio(blob: Blob, mimeType: string) {
+    setPhase("analyzing");
     try {
+      const audioBase64 = await blobToBase64(blob);
       const res = await fetch("/api/ai/parse-meal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: cleaned }),
+        body: JSON.stringify({
+          audioBase64,
+          mimeType: mimeType || blob.type || "audio/mp4",
+        }),
       });
 
       const data = (await res.json()) as {
         error?: string;
+        transcript?: string | null;
         mealType?: MealType | null;
         items?: ParsedMealResolvedItem[];
       };
 
       if (!res.ok || !data.items || data.items.length === 0) {
-        setError(data.error ?? "Impossible d'analyser cette phrase.");
+        setError(
+          data.error ??
+            "Je n'ai pas reconnu d'aliment. Réessaie en parlant près du micro.",
+        );
         setItems([]);
       } else {
+        setTranscript(data.transcript ?? null);
         setItems(data.items);
         setMealType(data.mealType ?? defaultMealType);
       }
     } catch {
-      setError("Erreur réseau lors de l'analyse IA.");
+      setError("Erreur réseau lors de l'analyse vocale.");
     } finally {
-      setLoading(false);
+      setSiriOpen(false);
+      setPhase("listening");
     }
+  }
+
+  async function startSiriListening() {
+    setError(null);
+    setAddedFeedback(false);
+    setTranscript(null);
+    cancelledRef.current = false;
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError(
+        "Le micro n'est pas accessible sur ce navigateur (vérifie les autorisations Safari/Chrome en HTTPS).",
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const mimeType = pickSupportedAudioMime();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stopTracks();
+        if (cancelledRef.current) return;
+        const blob = new Blob(chunksRef.current, {
+          type: mimeType || recorder.mimeType || "audio/mp4",
+        });
+        if (blob.size < 400) {
+          setError("Enregistrement trop court. Parle un peu plus longtemps.");
+          setSiriOpen(false);
+          return;
+        }
+        void analyzeRecordedAudio(blob, mimeType || recorder.mimeType);
+      };
+
+      recorderRef.current = recorder;
+      setElapsedSec(0);
+      setPhase("listening");
+      setSiriOpen(true);
+      recorder.start();
+
+      timerRef.current = setInterval(() => {
+        setElapsedSec((prev) => {
+          if (prev >= 24) {
+            // Arrêt automatique à 25s
+            if (recorderRef.current?.state === "recording") {
+              recorderRef.current.stop();
+            }
+            return 25;
+          }
+          return prev + 1;
+        });
+      }, 1000);
+    } catch {
+      stopTracks();
+      setError(
+        "Accès au micro refusé. Autorise le microphone dans les réglages de ton téléphone.",
+      );
+    }
+  }
+
+  function finishListening() {
+    if (recorderRef.current && recorderRef.current.state === "recording") {
+      recorderRef.current.stop();
+    }
+  }
+
+  function cancelListening() {
+    cancelledRef.current = true;
+    if (recorderRef.current && recorderRef.current.state === "recording") {
+      recorderRef.current.stop();
+    }
+    stopTracks();
+    setSiriOpen(false);
+    setPhase("listening");
   }
 
   function updateQuantity(id: string, grams: number) {
@@ -168,75 +270,151 @@ export function QuickNlMealBar({
       });
     }
     setItems([]);
-    setText("");
+    setTranscript(null);
     setAddedFeedback(true);
     window.setTimeout(() => setAddedFeedback(false), 2600);
   }
 
-  return (
-    <div className="rounded-2xl border border-primary/20 bg-card p-3.5 shadow-xs">
-      <form
-        onSubmit={handleParse}
-        className="flex flex-col gap-2 sm:flex-row sm:items-center"
-      >
-        <div className="relative flex flex-1 items-center">
-          <Sparkles className="pointer-events-none absolute left-3 h-4 w-4 text-primary" />
-          <input
-            type="text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Saisie rapide IA : ex. « 2 œufs, 60g flocons d'avoine et un skyr »..."
-            className="w-full rounded-xl border border-border bg-background py-2.5 pl-9 pr-11 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary"
-          />
-          <button
-            type="button"
-            onClick={toggleVoiceDictation}
-            className={cn(
-              "absolute right-2 rounded-lg p-1.5 transition-colors",
-              listening
-                ? "bg-rose-500 text-white animate-pulse"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-            aria-label={
-              listening ? "Arrêter la dictée vocale" : "Dicter mon repas"
-            }
-            title={listening ? "Écoute en cours..." : "Dicter mon repas"}
-          >
-            {listening ? (
-              <MicOff className="h-4 w-4" />
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+  // Complètement désactivé sur PC
+  if (!isMobile) {
+    return null;
+  }
 
-        <button
-          type="submit"
-          disabled={loading || text.trim().length < 2}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-50"
-        >
-          {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          {loading ? "Analyse..." : "Analyser"}
-        </button>
-      </form>
+  const siriOverlay =
+    siriOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div className="fixed inset-0 z-[110] flex flex-col items-center justify-between bg-slate-950/92 px-6 py-12 text-white backdrop-blur-xl">
+            <div className="flex w-full items-center justify-between">
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/80">
+                Assistant Vocal EatScanAI
+              </span>
+              {phase === "listening" && (
+                <button
+                  type="button"
+                  onClick={cancelListening}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
+                  aria-label="Annuler"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              )}
+            </div>
+
+            {/* Orbe animé façon Siri */}
+            <div className="flex flex-col items-center gap-7 text-center">
+              <div className="relative flex h-44 w-44 items-center justify-center">
+                <span className="absolute inset-0 rounded-full bg-gradient-to-tr from-emerald-400/35 via-cyan-400/35 to-indigo-500/35 blur-2xl animate-pulse" />
+                <span className="absolute inset-3 rounded-full border border-emerald-400/30 animate-ping" />
+                <button
+                  type="button"
+                  disabled={phase === "analyzing"}
+                  onClick={finishListening}
+                  aria-label={
+                    phase === "listening"
+                      ? "Terminer et analyser"
+                      : "Analyse en cours"
+                  }
+                  className="relative flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-tr from-emerald-500 via-teal-400 to-sky-500 shadow-[0_0_50px_rgba(16,185,129,0.55)] transition-transform active:scale-95 disabled:opacity-80"
+                >
+                  {phase === "analyzing" ? (
+                    <Loader2 className="h-11 w-11 animate-spin text-white" />
+                  ) : (
+                    <Mic className="h-11 w-11 text-white" />
+                  )}
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xl font-bold tracking-tight">
+                  {phase === "listening"
+                    ? "Je t'écoute..."
+                    : "Analyse de ton repas..."}
+                </p>
+                {phase === "listening" ? (
+                  <>
+                    <p className="font-mono text-sm text-emerald-300 tabular-nums">
+                      {formatSeconds(elapsedSec)}
+                    </p>
+                    <p className="max-w-xs text-xs leading-relaxed text-white/65">
+                      Ex : « Ce midi j&apos;ai mangé 150g de poulet, 180g de riz
+                      basmati et une pomme »
+                    </p>
+                  </>
+                ) : (
+                  <p className="max-w-xs text-xs text-white/70">
+                    Reconnaissance vocale et calcul des macros en cours...
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Action bas d'écran */}
+            <div className="w-full max-w-xs">
+              {phase === "listening" ? (
+                <button
+                  type="button"
+                  onClick={finishListening}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3.5 text-sm font-bold text-slate-950 shadow-lg active:scale-98"
+                >
+                  <Square className="h-4 w-4 fill-current" />
+                  Terminer &amp; analyser
+                </button>
+              ) : (
+                <div className="h-12" />
+              )}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  return (
+    <div className="space-y-3 md:hidden">
+      {/* Bouton vocal façon Siri (pas de champ texte) */}
+      <button
+        type="button"
+        onClick={() => void startSiriListening()}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-sky-500/10 p-3.5 text-left shadow-xs active:scale-[0.99]"
+      >
+        <div className="flex items-center gap-3">
+          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-emerald-500 via-teal-400 to-sky-500 text-white shadow-md">
+            <Mic className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-foreground">
+              Dicter mon repas
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Appuie et parle simplement — l&apos;IA remplit ton repas
+            </p>
+          </div>
+        </div>
+        <span className="shrink-0 rounded-full bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary">
+          Vocal IA
+        </span>
+      </button>
 
       {error && (
-        <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">{error}</p>
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+          {error}
+        </p>
       )}
 
       {addedFeedback && (
-        <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+        <p className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
           <Check className="h-3.5 w-3.5" />
           Aliments ajoutés au journal !
         </p>
       )}
 
       {items.length > 0 && (
-        <div className="mt-3 space-y-3 rounded-xl border border-border bg-muted/30 p-3">
+        <div className="space-y-3 rounded-2xl border border-border bg-card p-3.5 shadow-xs">
+          {transcript && (
+            <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs italic text-muted-foreground">
+              « {transcript} »
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-foreground">
@@ -258,9 +436,12 @@ export function QuickNlMealBar({
             </div>
             <button
               type="button"
-              onClick={() => setItems([])}
+              onClick={() => {
+                setItems([]);
+                setTranscript(null);
+              }}
               className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="Fermer la prévisualisation"
+              aria-label="Fermer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -330,6 +511,8 @@ export function QuickNlMealBar({
           </div>
         </div>
       )}
+
+      {siriOverlay}
     </div>
   );
 }
