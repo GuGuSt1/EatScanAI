@@ -74,7 +74,7 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
   // =========================================================================
   makeCatalogRecipe({
     id: "cat-porridge-skyr-banane",
-    name: "Porridge Protéiné Skyr & Banane",
+    name: "Porridge Protéiné Skyr, Banane & Myrtilles",
     description: "Crémeux, rassasiant et idéal pour tenir toute la matinée sans fringale.",
     mealType: "breakfast",
     prepMinutes: 5,
@@ -83,12 +83,13 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
     steps: [
       "Fais chauffer les flocons d'avoine 2 min avec un peu d'eau ou de lait.",
       "Incorpore le skyr nature hors du feu pour une texture onctueuse.",
-      "Ajoute la banane en rondelles et les amandes concassées.",
+      "Ajoute la banane en rondelles, les myrtilles fraîches et les amandes effilées.",
     ],
     ingredients: [
       { ciqualId: "9311", grams: 60 },
       { ciqualId: "19585", grams: 150 },
-      { ciqualId: "13005", grams: 120 },
+      { ciqualId: "13005", grams: 100 },
+      { ciqualId: "13028", grams: 50 },
       { ciqualId: "15000", grams: 15 },
     ],
   }),
@@ -297,22 +298,23 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
   // =========================================================================
   makeCatalogRecipe({
     id: "cat-bowl-poulet-riz-brocoli",
-    name: "Bowl Poulet Grillé, Riz Basmati & Brocoli",
+    name: "Bowl Poulet Grillé, Riz Basmati, Brocoli & Avocat",
     description: "Le classique musculation & sèche : simple, équilibré et hyper efficace.",
     mealType: "lunch",
     prepMinutes: 15,
     servings: 1,
     tags: ["Riche en protéines", "Sèche", "Classique"],
     steps: [
-      "Saisis le blanc de poulet en dés avec paprika, ail et poivre.",
+      "Saisis le blanc de poulet aux herbes puis tranche-le finement.",
       "Cuis le brocoli à la vapeur 6 min pour garder les vitamines.",
-      "Assemble avec le riz basmati chaud et un filet d'huile d'olive.",
+      "Assemble avec le riz basmati chaud, 1/2 avocat en lamelles et un filet d'huile d'olive.",
     ],
     ingredients: [
       { ciqualId: "36005", grams: 160 },
-      { ciqualId: "9104", grams: 180 },
+      { ciqualId: "9104", grams: 160 },
       { ciqualId: "20057", grams: 150 },
-      { ciqualId: "17270", grams: 10 },
+      { ciqualId: "13004", grams: 60 },
+      { ciqualId: "17270", grams: 5 },
     ],
   }),
   makeCatalogRecipe({
@@ -548,20 +550,20 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
   // =========================================================================
   makeCatalogRecipe({
     id: "cat-saumon-patate-douce-brocoli",
-    name: "Pavé de Saumon, Patate Douce & Brocoli",
+    name: "Pavé de Saumon, Patate Douce & Haricots Verts",
     description: "Champion des Oméga-3 et de la Vitamine D pour une récupération optimale.",
     mealType: "dinner",
     prepMinutes: 18,
     servings: 1,
     tags: ["Oméga-3", "Riche en protéines", "Santé"],
     steps: [
-      "Cuis le pavé de saumon au four 14 min à 180°C avec citron et aneth.",
-      "Accompagne de patate douce cuite vapeur et brocoli croquant.",
+      "Cuis le pavé de saumon au four 14 min à 180°C avec citron, thym et aneth.",
+      "Accompagne de cubes de patate douce rôtis et d'haricots verts croquants.",
     ],
     ingredients: [
       { ciqualId: "26036", grams: 150 },
       { ciqualId: "4101", grams: 180 },
-      { ciqualId: "20057", grams: 160 },
+      { ciqualId: "20061", grams: 160 },
     ],
   }),
   makeCatalogRecipe({
@@ -785,19 +787,21 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
   // =========================================================================
   makeCatalogRecipe({
     id: "cat-snack-skyr-fraises-chocolat",
-    name: "Skyr, Fraises Fraîches & Éclats Chocolat 85%",
-    description: "Collation gourmande riche en protéines et vitamine C.",
+    name: "Skyr, Fraises, Kiwi, Amandes & Chocolat 85%",
+    description: "Collation gourmande riche en protéines, vitamine C et magnésium.",
     mealType: "snack",
     prepMinutes: 2,
     servings: 1,
     tags: ["Riche en protéines", "Rapide", "Végétarien"],
     steps: [
-      "Mélange le skyr avec les fraises coupées en morceaux.",
-      "Ajoute des éclats de chocolat noir 85% sur le dessus.",
+      "Verse le skyr dans un bol avec les fraises et le kiwi en tranches.",
+      "Ajoute les amandes entières et 2 carrés de chocolat noir 85%.",
     ],
     ingredients: [
       { ciqualId: "19585", grams: 150 },
-      { ciqualId: "13014", grams: 120 },
+      { ciqualId: "13014", grams: 80 },
+      { ciqualId: "13021", grams: 75 },
+      { ciqualId: "15000", grams: 15 },
       { ciqualId: "31005", grams: 15 },
     ],
   }),

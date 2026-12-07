@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Clock,
   Heart,
+  Loader2,
   Pencil,
   Plus,
   Save,
@@ -92,25 +93,20 @@ const MEAL_BADGE_META: Record<
   },
 };
 
-const AI_PHOTO_CACHE_KEY = "eatscanai.meal-photos.v1";
+const AI_PHOTO_CACHE_KEY = "eatscanai.meal-photos.v2";
 const FAVORITES_STORAGE_KEY = "eatscanai.favorite-recipes.v1";
-
-/** Plats qui disposent déjà de leur photo studio exacte dans /public/meals/ */
-const STUDIO_MATCHED_IDS = new Set([
-  "cat-porridge-skyr-banane",
-  "cat-bowl-poulet-riz-brocoli",
-  "cat-saumon-patate-douce-brocoli",
-  "cat-snack-skyr-fraises-chocolat",
-]);
 
 export function RecipesView() {
   const { recipes, saveRecipe, deleteRecipe } = useRecipes();
   const { customFoods, addFoodToMeal, todayIso } = useDiary();
 
-  // Photos dédiées aux plats du jour (générées automatiquement 1 seule fois) & Favoris
+  // Photos dédiées aux plats du jour (générées automatiquement 1 seule fois par recette) & Favoris
   const [generatedPhotos, setGeneratedPhotos] = useState<
     Record<string, string>
   >({});
+  const [loadingPhotos, setLoadingPhotos] = useState<Record<string, boolean>>(
+    {},
+  );
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
   // Recherche & filtres
@@ -199,27 +195,32 @@ export function RecipesView() {
     [todayIso],
   );
 
-  // Charge automatiquement une photo exacte (cachée sur disque) pour les plats du jour
+  // Génère automatiquement la photo exacte de chaque plat du jour (1 seule fois, cachée)
   useEffect(() => {
     if (!todayIso) return;
     let cancelled = false;
 
-    for (const recipe of dailySuggestions) {
-      if (STUDIO_MATCHED_IDS.has(recipe.id)) continue;
-      if (generatedPhotos[recipe.id]) continue;
+    const toFetch = dailySuggestions.filter((r) => !generatedPhotos[r.id]);
+    if (toFetch.length === 0) return;
 
-      void fetch("/api/ai/meal-photo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          recipeId: recipe.id,
-          recipeName: recipe.name,
-          ingredients: recipe.ingredients.map((i) => i.food.name),
-        }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { imageUrl?: string } | null) => {
-          if (cancelled || !data?.imageUrl) return;
+    async function loadMissingPhotos() {
+      for (const recipe of toFetch) {
+        if (cancelled) return;
+        setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: true }));
+        try {
+          const res = await fetch("/api/ai/meal-photo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              recipeId: recipe.id,
+              recipeName: recipe.name,
+              ingredients: recipe.ingredients.map((i) => i.food.name),
+            }),
+          });
+          if (!res.ok || cancelled) continue;
+          const data = (await res.json()) as { imageUrl?: string };
+          if (!data.imageUrl || cancelled) continue;
+
           setGeneratedPhotos((prev) => {
             const next = { ...prev, [recipe.id]: data.imageUrl! };
             try {
@@ -228,15 +229,21 @@ export function RecipesView() {
                 JSON.stringify(next),
               );
             } catch {
-              // Ignore
+              // Ignore quota
             }
             return next;
           });
-        })
-        .catch(() => {
-          // Garde silencieusement la photo par défaut si Gemini non configuré
-        });
+        } catch {
+          // Garde la photo de secours si la génération échoue
+        } finally {
+          if (!cancelled) {
+            setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: false }));
+          }
+        }
+      }
     }
+
+    void loadMissingPhotos();
 
     return () => {
       cancelled = true;
@@ -429,6 +436,12 @@ export function RecipesView() {
             alt={recipe.name}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
+          {loadingPhotos[recipe.id] && !generatedPhotos[recipe.id] && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/45 text-xs font-medium text-white backdrop-blur-xs">
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              Génération photo du plat...
+            </div>
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/10" />
 
           {/* Badges supérieurs */}

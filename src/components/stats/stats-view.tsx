@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  Download,
   Droplets,
   Flame,
   Plus,
@@ -23,7 +22,6 @@ import {
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import {
-  buildDailyStatsCsv,
   computePeriodAnalytics,
   computeWeightSummary,
   useWeightLog,
@@ -35,16 +33,6 @@ import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profil
 import { cn } from "@/lib/utils";
 
 type PeriodDays = 7 | 14 | 30;
-
-function downloadTextFile(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 /**
  * Courbe SVG propre d'évolution du poids avec ligne pointillée de poids cible.
@@ -291,38 +279,9 @@ export function StatsView() {
     notify(`Pesée enregistrée : ${w} kg !`);
   }
 
-  function handleExportCsv() {
-    const csv = buildDailyStatsCsv(analytics.dailyPoints);
-    downloadTextFile(
-      `eatscanai-stats-${period}j.csv`,
-      csv,
-      "text/csv;charset=utf-8",
-    );
-    notify("Export CSV téléchargé !");
-  }
-
-  function handleExportJson() {
-    const payload = JSON.stringify(
-      {
-        exportedAt: new Date().toISOString(),
-        goals,
-        weightEntries,
-        diaryEntries: entries,
-      },
-      null,
-      2,
-    );
-    downloadTextFile(
-      "eatscanai-backup.json",
-      payload,
-      "application/json;charset=utf-8",
-    );
-    notify("Sauvegarde JSON téléchargée !");
-  }
-
   return (
     <div className="space-y-6">
-      {/* En-tête + période + exports */}
+      {/* En-tête + période */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
@@ -333,41 +292,22 @@ export function StatsView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-border bg-card p-1">
-            {([7, 14, 30] as PeriodDays[]).map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setPeriod(d)}
-                className={cn(
-                  "rounded-lg px-3 py-1 text-xs font-semibold transition-colors",
-                  period === d
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {d}j
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            <Download className="h-3.5 w-3.5" />
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            <Download className="h-3.5 w-3.5" />
-            JSON
-          </button>
+        <div className="inline-flex self-start rounded-xl border border-border bg-card p-1 sm:self-auto">
+          {([7, 14, 30] as PeriodDays[]).map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setPeriod(d)}
+              className={cn(
+                "rounded-lg px-3 py-1 text-xs font-semibold transition-colors",
+                period === d
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {d}j
+            </button>
+          ))}
         </div>
       </div>
 

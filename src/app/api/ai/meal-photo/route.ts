@@ -16,9 +16,9 @@ const requestSchema = z.object({
 const GENERATED_DIR = path.join(process.cwd(), "public", "meals", "generated");
 
 /**
- * Génère une photo culinaire réaliste correspondant EXACTEMENT au plat proposé.
- * Cache permanent sur disque (`public/meals/generated/<recipeId>.png`) afin de
- * ne jamais consommer de tokens une seconde fois pour le même plat.
+ * Génère une photo culinaire réaliste représentant EXACTEMENT les ingrédients de la recette.
+ * Cache permanent sur disque (`public/meals/generated/<recipeId>.png`) pour ne jamais
+ * dépenser de tokens une seconde fois pour le même plat.
  */
 export async function POST(request: Request) {
   let body: unknown;
@@ -47,79 +47,130 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error: "GEMINI_NOT_CONFIGURED",
-        message:
-          "Ajoute GEMINI_API_KEY dans .env.local pour générer automatiquement une photo IA dédiée à chaque plat du jour.",
+        message: "GEMINI_API_KEY manquante dans .env.local.",
       },
       { status: 503 },
     );
   }
 
-  const ingredientsText =
+  const ingredientsList =
     ingredients.length > 0
-      ? ` Exact visible ingredients on the plate: ${ingredients.join(", ")}.`
+      ? `Show ONLY these exact ingredients clearly visible on the plate: ${ingredients.join(", ")}. Do NOT add any extra ingredients, fruits, or sides that are not in this list.`
       : "";
 
-  const prompt = `Mouth-watering, realistic editorial food photography of "${recipeName}".${ingredientsText} Plated beautifully on a clean ceramic dish, bright natural daylight, crisp focus, vibrant fresh textures that make you want to cook it yourself, no text, no watermark, 16:9 landscape framing.`;
+  const prompt = `Appetizing realistic editorial food photography of "${recipeName}". ${ingredientsList} Served nicely on a clean modern ceramic plate or bowl, bright natural daylight, shallow depth of field, vibrant natural textures, no text, no watermark, 16:9 horizontal framing.`;
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseModalities: ["IMAGE"],
-          },
-        }),
-        signal: AbortSignal.timeout(25000),
-      },
-    );
+  const geminiImageModels = [
+    "gemini-2.5-flash-image",
+    "gemini-2.0-flash-exp-image-generation",
+  ];
 
-    if (!res.ok) {
-      return NextResponse.json(
-        { error: `Impossible de générer l'image (HTTP ${res.status}).` },
-        { status: 502 },
+  let imageBase64: string | null = null;
+  let mimeType = "image/png";
+  let lastError = "Aucun modèle d'image disponible";
+
+  // 2. Tentative via Gemini Native Image Generation (generateContent)
+  for (const model of geminiImageModels) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseModalities: ["TEXT", "IMAGE"],
+            },
+          }),
+          signal: AbortSignal.timeout(25000),
+        },
       );
-    }
 
-    const data = (await res.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            inlineData?: { mimeType?: string; data?: string };
+      if (!res.ok) {
+        lastError = `${model} HTTP ${res.status}`;
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+
+      const inline = data.candidates?.[0]?.content?.parts?.find(
+        (p) => p.inlineData?.data,
+      )?.inlineData;
+
+      if (inline?.data) {
+        imageBase64 = inline.data;
+        mimeType = inline.mimeType ?? "image/png";
+        break;
+      }
+      lastError = `${model} n'a pas renvoyé d'image`;
+    } catch (err) {
+      lastError = `${model}: ${(err as Error).message}`;
+    }
+  }
+
+  // 3. Fallback via Imagen 3 (predict) si les modèles Gemini image ne sont pas accessibles
+  if (!imageBase64) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instances: [{ prompt }],
+            parameters: {
+              sampleCount: 1,
+              aspectRatio: "16:9",
+            },
+          }),
+          signal: AbortSignal.timeout(25000),
+        },
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          predictions?: Array<{
+            bytesBase64Encoded?: string;
+            mimeType?: string;
           }>;
         };
-      }>;
-    };
-
-    const part = data.candidates?.[0]?.content?.parts?.find(
-      (p) => p.inlineData?.data,
-    );
-
-    if (!part?.inlineData?.data) {
-      return NextResponse.json(
-        { error: "Aucune image retournée par l'IA." },
-        { status: 502 },
-      );
+        const pred = data.predictions?.[0];
+        if (pred?.bytesBase64Encoded) {
+          imageBase64 = pred.bytesBase64Encoded;
+          mimeType = pred.mimeType ?? "image/png";
+        }
+      } else {
+        lastError = `imagen-3.0 HTTP ${res.status}`;
+      }
+    } catch (err) {
+      lastError = `imagen-3.0: ${(err as Error).message}`;
     }
+  }
 
-    const mimeType = part.inlineData.mimeType ?? "image/png";
-    const dataUrl = `data:${mimeType};base64,${part.inlineData.data}`;
-
-    // Sauvegarde permanente sur disque en local (en serverless Vercel, le FS est en lecture seule -> retour dataUrl)
-    try {
-      await mkdir(GENERATED_DIR, { recursive: true });
-      await writeFile(cachedFile, Buffer.from(part.inlineData.data, "base64"));
-      return NextResponse.json({ imageUrl: publicUrl, cached: false });
-    } catch {
-      return NextResponse.json({ imageUrl: dataUrl, cached: false });
-    }
-  } catch {
+  if (!imageBase64) {
     return NextResponse.json(
-      { error: "Erreur réseau lors de la génération de l'image." },
+      { error: "IMAGE_GENERATION_FAILED", message: lastError },
       { status: 502 },
     );
+  }
+
+  const dataUrl = `data:${mimeType};base64,${imageBase64}`;
+
+  // Sauvegarde permanente sur disque en local (en serverless Vercel -> dataUrl)
+  try {
+    await mkdir(GENERATED_DIR, { recursive: true });
+    await writeFile(cachedFile, Buffer.from(imageBase64, "base64"));
+    return NextResponse.json({ imageUrl: publicUrl, cached: false });
+  } catch {
+    return NextResponse.json({ imageUrl: dataUrl, cached: false });
   }
 }

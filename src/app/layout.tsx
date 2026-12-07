@@ -3,7 +3,6 @@ import { CloudSyncManager } from "@/components/auth/cloud-sync-manager";
 import { AppShell } from "@/components/layout/app-shell";
 import { IosInstallBanner } from "@/components/pwa/ios-install-banner";
 import { SwRegister } from "@/components/pwa/sw-register";
-import { isDatabaseConfigured } from "@/lib/env";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -42,14 +41,12 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const dbReady = isDatabaseConfigured();
-
   return (
     <html lang="fr" className="h-full antialiased">
       <body className="min-h-full bg-background text-foreground">
         <SwRegister />
         <CloudSyncManager />
-        <AppShell dbReady={dbReady}>{children}</AppShell>
+        <AppShell>{children}</AppShell>
         <IosInstallBanner />
       </body>
     </html>

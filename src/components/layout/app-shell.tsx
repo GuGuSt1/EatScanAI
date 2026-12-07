@@ -8,18 +8,15 @@ import {
   CalendarCheck2,
   ChefHat,
   Cloud,
-  Database,
   LogIn,
   LogOut,
   ScanLine,
   Search,
   Settings,
   Sparkles,
-  UserCheck,
 } from "lucide-react";
 import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
 import { signOut, useSession } from "@/lib/auth-client";
-import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -34,12 +31,10 @@ const NAV_ITEMS = [
 
 interface AppShellProps {
   children: React.ReactNode;
-  dbReady: boolean;
 }
 
-export function AppShell({ children, dbReady }: AppShellProps) {
+export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
-  const { profile } = useOnboardingProfile();
   const { data: session } = useSession();
   const user = session?.user ?? null;
 
@@ -84,7 +79,7 @@ export function AppShell({ children, dbReady }: AppShellProps) {
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-border p-4">
+        <div className="border-t border-border p-4">
           {user ? (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
               <div className="min-w-0">
@@ -114,42 +109,6 @@ export function AppShell({ children, dbReady }: AppShellProps) {
               Connexion / Créer compte
             </Link>
           )}
-
-          <Link
-            href="/onboarding"
-            className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-3 py-2 text-xs transition-colors hover:border-primary/40 hover:bg-muted/50"
-          >
-            <UserCheck className="h-4 w-4 shrink-0 text-primary" />
-            <div className="min-w-0">
-              <p className="truncate font-semibold text-foreground">
-                {profile?.input.firstName?.trim()
-                  ? profile.input.firstName.trim()
-                  : "Profil morphologique"}
-              </p>
-              <p className="truncate text-muted-foreground">
-                {profile?.completed
-                  ? `IMC ${profile.plan.bmi} • Refaire le bilan`
-                  : "Calibrer mes objectifs"}
-              </p>
-            </div>
-          </Link>
-
-          <div className="flex items-center gap-2.5 rounded-xl bg-muted/70 px-3 py-2 text-xs">
-            <Database
-              className={cn(
-                "h-4 w-4 shrink-0",
-                dbReady ? "text-emerald-600" : "text-amber-500",
-              )}
-            />
-            <div className="min-w-0">
-              <p className="font-medium text-foreground">
-                {dbReady ? "PostgreSQL connecté" : "Stockage local actif"}
-              </p>
-              <p className="truncate text-muted-foreground">
-                {dbReady ? "Synchronisation prête" : "Ajoute DATABASE_URL"}
-              </p>
-            </div>
-          </div>
         </div>
       </aside>
 
