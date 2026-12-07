@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  AlertCircle,
   BookmarkCheck,
   BookmarkPlus,
   CalendarClock,
@@ -10,12 +12,14 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Globe,
   Heart,
   Loader2,
   Pencil,
   Plus,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UtensilsCrossed,
@@ -29,6 +33,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { FoodSearchPanel } from "@/components/foods/food-search-panel";
+import { useSession } from "@/lib/auth-client";
 import {
   MEAL_TYPES,
   formatLocalDateIso,
@@ -99,6 +104,11 @@ const FAVORITES_STORAGE_KEY = "eatscanai.favorite-recipes.v1";
 export function RecipesView() {
   const { recipes, saveRecipe, deleteRecipe } = useRecipes();
   const { customFoods, addFoodToMeal, todayIso } = useDiary();
+  const { data: session } = useSession();
+  const isLoggedIn = Boolean(session?.user?.id);
+
+  // Recettes publiées par la communauté (chargées depuis PostgreSQL)
+  const [communityRecipes, setCommunityRecipes] = useState<CatalogRecipe[]>([]);
 
   // Photos dédiées aux plats du jour (générées automatiquement 1 seule fois par recette) & Favoris
   const [generatedPhotos, setGeneratedPhotos] = useState<
@@ -127,6 +137,18 @@ export function RecipesView() {
   const [cookedWeight, setCookedWeight] = useState("");
   const [ingredients, setIngredients] = useState<RecipeIngredient[]>([]);
   const [ingredientPickerOpen, setIngredientPickerOpen] = useState(false);
+
+  // Options de publication communautaire + vérification IA
+  const [makePublic, setMakePublic] = useState(false);
+  const [publicMealType, setPublicMealType] = useState<MealType>("lunch");
+  const [publicPrepMinutes, setPublicPrepMinutes] = useState("15");
+  const [publicStepsText, setPublicStepsText] = useState("");
+  const [publishing, setPublishing] = useState(false);
+  const [publishFeedback, setPublishFeedback] = useState<{
+    type: "error" | "rejected";
+    message: string;
+    score?: number;
+  } | null>(null);
 
   // Modale rapide d'ajout d'un plat enregistré au Journal
   const [addingRecipe, setAddingRecipe] = useState<SavedRecipe | null>(null);
@@ -189,10 +211,44 @@ export function RecipesView() {
     });
   }
 
-  // Propositions automatiques du jour (verrouillées toute la journée, changent le lendemain)
+  const loadCommunityRecipes = useCallback(async () => {
+    try {
+      const res = await fetch("/api/recipes/community");
+      if (!res.ok) return;
+      const data = (await res.json()) as { recipes?: CatalogRecipe[] };
+      if (Array.isArray(data.recipes)) {
+        setCommunityRecipes(data.recipes);
+      }
+    } catch {
+      // Ignore network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchInitial() {
+      try {
+        const res = await fetch("/api/recipes/community");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { recipes?: CatalogRecipe[] };
+        if (!cancelled && Array.isArray(data.recipes)) {
+          setCommunityRecipes(data.recipes);
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+    void fetchInitial();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Propositions automatiques du jour (catalogue + recettes communautaires validées)
   const dailySuggestions = useMemo(
-    () => getDailySuggestedRecipes(todayIso || "2026-12-07"),
-    [todayIso],
+    () =>
+      getDailySuggestedRecipes(todayIso || "2026-12-07", communityRecipes),
+    [todayIso, communityRecipes],
   );
 
   // Génère automatiquement la photo exacte de chaque plat du jour (1 seule fois, cachée)
@@ -267,18 +323,19 @@ export function RecipesView() {
     });
   }, [recipes, searchQuery]);
 
-  // Recherche dans les 44 recettes (+ filtre Favoris)
+  // Recherche dans les recettes (catalogue + communauté + filtre Favoris)
   const filteredCatalogRecipes = useMemo(() => {
     const base = searchCatalogRecipes(
       searchQuery,
       mealFilter === "favorites" ? "all" : mealFilter,
       tagFilter,
+      communityRecipes,
     );
     if (mealFilter === "favorites") {
       return base.filter((r) => favoriteIds.includes(r.id));
     }
     return base;
-  }, [searchQuery, mealFilter, tagFilter, favoriteIds]);
+  }, [searchQuery, mealFilter, tagFilter, favoriteIds, communityRecipes]);
 
   const visibleCatalogRecipes = showAllCatalog
     ? filteredCatalogRecipes
@@ -291,6 +348,11 @@ export function RecipesView() {
     setServings("1");
     setCookedWeight("");
     setIngredients([]);
+    setMakePublic(false);
+    setPublicMealType("lunch");
+    setPublicPrepMinutes("15");
+    setPublicStepsText("");
+    setPublishFeedback(null);
     setBuilderOpen(true);
   }
 
@@ -303,6 +365,8 @@ export function RecipesView() {
       recipe.cookedWeightGrams ? String(recipe.cookedWeightGrams) : "",
     );
     setIngredients(recipe.ingredients);
+    setMakePublic(false);
+    setPublishFeedback(null);
     setBuilderOpen(true);
   }
 
@@ -372,9 +436,88 @@ export function RecipesView() {
     };
   }, [livePreview, parsedServings]);
 
-  function handleSaveRecipe(e: React.FormEvent) {
+  async function handleSaveRecipe(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || ingredients.length === 0) return;
+
+    setPublishFeedback(null);
+
+    // Si l'utilisateur veut publier publiquement -> vérification IA obligatoire avant publication finale
+    if (makePublic && isLoggedIn) {
+      setPublishing(true);
+      try {
+        const steps = publicStepsText
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean);
+
+        const res = await fetch("/api/recipes/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            description: description.trim() || undefined,
+            mealType: publicMealType,
+            prepMinutes: Math.max(
+              1,
+              Number.parseInt(publicPrepMinutes, 10) || 15,
+            ),
+            servings: parsedServings,
+            cookedWeightGrams: validCooked ?? null,
+            steps,
+            ingredients,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          approved?: boolean;
+          review?: { score: number; reason: string };
+          error?: string;
+        };
+
+        if (res.status === 422 && data.approved === false && data.review) {
+          setPublishFeedback({
+            type: "rejected",
+            message: data.review.reason,
+            score: data.review.score,
+          });
+          return;
+        }
+
+        if (!res.ok) {
+          setPublishFeedback({
+            type: "error",
+            message:
+              data.error ?? "Impossible de publier cette recette pour le moment.",
+          });
+          return;
+        }
+
+        // Validé par l'IA et publié ! On l'enregistre aussi dans Mes plats
+        const saved = saveRecipe({
+          id: editingId,
+          name,
+          description,
+          servings: parsedServings,
+          cookedWeightGrams: validCooked ?? null,
+          ingredients,
+        });
+        await loadCommunityRecipes();
+        setBuilderOpen(false);
+        notify(
+          `Recette "${saved.name}" validée par l'IA (${data.review?.score ?? 8}/10) et publiée dans la communauté !`,
+        );
+        return;
+      } catch {
+        setPublishFeedback({
+          type: "error",
+          message: "Erreur réseau lors de la vérification IA.",
+        });
+        return;
+      } finally {
+        setPublishing(false);
+      }
+    }
 
     const saved = saveRecipe({
       id: editingId,
@@ -446,14 +589,22 @@ export function RecipesView() {
 
           {/* Badges supérieurs */}
           <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
-            <span
-              className={cn(
-                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-xs backdrop-blur-xs",
-                badge.badgeClass,
+            <div className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-xs backdrop-blur-xs",
+                  badge.badgeClass,
+                )}
+              >
+                {badge.label}
+              </span>
+              {recipe.isCommunity && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                  <Globe className="h-2.5 w-2.5" />
+                  {recipe.authorName ?? "Communauté"}
+                </span>
               )}
-            >
-              {badge.label}
-            </span>
+            </div>
 
             <div className="flex items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
@@ -610,9 +761,17 @@ export function RecipesView() {
       <Card key={expandKey} className="flex flex-col justify-between">
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-              {badge.label}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                {badge.label}
+              </span>
+              {recipe.isCommunity && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                  <Globe className="h-2.5 w-2.5" />
+                  par {recipe.authorName ?? "Communauté"}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1.5">
               <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Clock className="h-3 w-3" />
@@ -974,6 +1133,114 @@ export function RecipesView() {
                 </div>
               )}
 
+              {/* Option Publication communautaire avec vérification IA */}
+              <div className="space-y-3 rounded-2xl border border-border bg-muted/30 p-4">
+                {isLoggedIn ? (
+                  <>
+                    <label className="flex cursor-pointer items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={makePublic}
+                        onChange={(e) => {
+                          setMakePublic(e.target.checked);
+                          setPublishFeedback(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded accent-emerald-600"
+                      />
+                      <div className="text-xs">
+                        <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                          <Globe className="h-3.5 w-3.5 text-primary" />
+                          Publier cette recette dans la communauté
+                        </p>
+                        <p className="mt-0.5 text-muted-foreground">
+                          Elle sera vérifiée par notre IA avant publication et pourra être sélectionnée dans les <strong>Idées de repas du jour</strong>.
+                        </p>
+                      </div>
+                    </label>
+
+                    {makePublic && (
+                      <div className="space-y-3 border-t border-border/60 pt-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                              Moment du repas
+                            </label>
+                            <select
+                              value={publicMealType}
+                              onChange={(e) =>
+                                setPublicMealType(e.target.value as MealType)
+                              }
+                              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium outline-none focus:border-primary"
+                            >
+                              {MEAL_TYPES.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                              Temps de préparation (min)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={240}
+                              value={publicPrepMinutes}
+                              onChange={(e) =>
+                                setPublicPrepMinutes(e.target.value)
+                              }
+                              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold tabular-nums outline-none focus:border-primary"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                            Étapes de préparation (1 étape par ligne, recommandé)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={publicStepsText}
+                            onChange={(e) => setPublicStepsText(e.target.value)}
+                            placeholder={"1. Saisis le poulet à la poêle 6 min\n2. Cuis le riz basmati\n3. Assemble le tout avec les épices"}
+                            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-primary"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-primary" />
+                      Connecte-toi pour pouvoir publier tes recettes dans la communauté et les Idées du jour.
+                    </span>
+                    <Link
+                      href="/login"
+                      className="font-semibold text-primary hover:underline"
+                    >
+                      Se connecter
+                    </Link>
+                  </div>
+                )}
+
+                {publishFeedback && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <p className="font-semibold">
+                        {publishFeedback.type === "rejected"
+                          ? `Publication refusée par l'IA${publishFeedback.score ? ` (${publishFeedback.score}/10)` : ""}`
+                          : "Erreur de publication"}
+                      </p>
+                      <p className="mt-0.5">{publishFeedback.message}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -984,11 +1251,27 @@ export function RecipesView() {
                 </button>
                 <button
                   type="submit"
-                  disabled={!name.trim() || ingredients.length === 0}
+                  disabled={
+                    publishing || !name.trim() || ingredients.length === 0
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
-                  <Save className="h-3.5 w-3.5" />
-                  Enregistrer le plat
+                  {publishing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Vérification IA en cours...
+                    </>
+                  ) : makePublic && isLoggedIn ? (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Vérifier par l&apos;IA &amp; Publier
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-3.5 w-3.5" />
+                      Enregistrer le plat
+                    </>
+                  )}
                 </button>
               </div>
             </form>

@@ -12,6 +12,8 @@ export interface CatalogRecipe extends SavedRecipe {
   tags: string[];
   steps: string[];
   imageUrl: string;
+  authorName?: string;
+  isCommunity?: boolean;
 }
 
 interface CatalogSeed {
@@ -942,16 +944,21 @@ function dayIndexFromIso(isoDate: string): number {
 
 /**
  * Sélectionne automatiquement 4 repas équilibrés pour la journée
- * (1 Petit-déj, 1 Déjeuner, 1 Dîner, 1 Collation).
+ * (1 Petit-déj, 1 Déjeuner, 1 Dîner, 1 Collation) parmi les recettes du catalogue
+ * ET les recettes publiées par la communauté.
  * Fixe toute la journée et change automatiquement le lendemain à minuit.
  */
-export function getDailySuggestedRecipes(isoDate: string): CatalogRecipe[] {
+export function getDailySuggestedRecipes(
+  isoDate: string,
+  communityRecipes: CatalogRecipe[] = [],
+): CatalogRecipe[] {
   const dayIdx = dayIndexFromIso(isoDate);
   const mealOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
+  const allRecipes = [...RECIPES_CATALOG, ...communityRecipes];
 
   return mealOrder
     .map((mealType) => {
-      const pool = RECIPES_CATALOG.filter((r) => r.mealType === mealType);
+      const pool = allRecipes.filter((r) => r.mealType === mealType);
       if (pool.length === 0) return null;
       return pool[dayIdx % pool.length];
     })
@@ -959,19 +966,23 @@ export function getDailySuggestedRecipes(isoDate: string): CatalogRecipe[] {
 }
 
 /**
- * Recherche des recettes dans le catalogue par nom, ingrédient, tag ou type de repas.
+ * Recherche des recettes dans le catalogue + recettes communautaires
+ * par nom, ingrédient, tag ou type de repas.
  */
 export function searchCatalogRecipes(
   query: string,
   mealFilter: MealType | "all" = "all",
   tagFilter: string = "all",
+  communityRecipes: CatalogRecipe[] = [],
 ): CatalogRecipe[] {
   const trimmed = query.trim();
   const tokens = trimmed
     ? normalizeText(trimmed).split(/\s+/).filter(Boolean)
     : [];
 
-  return RECIPES_CATALOG.filter((recipe) => {
+  const allRecipes = [...communityRecipes, ...RECIPES_CATALOG];
+
+  return allRecipes.filter((recipe) => {
     if (mealFilter !== "all" && recipe.mealType !== mealFilter) return false;
     if (
       tagFilter !== "all" &&
@@ -985,7 +996,7 @@ export function searchCatalogRecipes(
       .map((i) => i.food.name)
       .join(" ");
     const haystack = normalizeText(
-      `${recipe.name} ${recipe.description ?? ""} ${recipe.tags.join(" ")} ${ingredientsText}`,
+      `${recipe.name} ${recipe.description ?? ""} ${recipe.authorName ?? ""} ${recipe.tags.join(" ")} ${ingredientsText}`,
     );
 
     return tokens.every((token) => haystack.includes(token));

@@ -5,9 +5,10 @@ import {
   buildSavedRecipe,
   getDailySuggestedRecipes,
   recipeToFoodItem,
+  runBasicRecipeSanityCheck,
   searchCatalogRecipes,
 } from "@/modules/recipes";
-import { scaleNutrition } from "@/modules/nutrition";
+import { emptyNutritionTotals, scaleNutrition } from "@/modules/nutrition";
 
 describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", () => {
   it("calcule automatiquement les apports par portion et pour 100g et convertit en FoodItem", () => {
@@ -60,5 +61,31 @@ describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", ()
     const salmonResults = searchCatalogRecipes("saumon");
     expect(salmonResults.length).toBeGreaterThan(0);
     expect(searchCatalogRecipes("vegetarien", "lunch").length).toBeGreaterThan(0);
+  });
+
+  it("refuse les recettes publiques incohérentes (trop peu d'ingrédients ou calories absurdes)", () => {
+    const empty = emptyNutritionTotals();
+    const tooFew = runBasicRecipeSanityCheck({
+      name: "Test",
+      mealType: "lunch",
+      servings: 1,
+      ingredients: [{ name: "Sel", quantityGrams: 100 }],
+      steps: [],
+      perPortionNutrition: { ...empty, calories: 0 },
+    });
+    expect(tooFew?.approved).toBe(false);
+
+    const valid = runBasicRecipeSanityCheck({
+      name: "Bowl Poulet Avocat",
+      mealType: "lunch",
+      servings: 1,
+      ingredients: [
+        { name: "Poulet", quantityGrams: 150 },
+        { name: "Riz", quantityGrams: 150 },
+      ],
+      steps: ["Cuire et servir"],
+      perPortionNutrition: { ...empty, calories: 520, protein: 45 },
+    });
+    expect(valid).toBeNull();
   });
 });
