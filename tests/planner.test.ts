@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildBalancedDietDayTemplate,
+  computeWeekProgress,
+  getWeekDays,
+  getWeekStartMonday,
+  type PlannedItem,
+} from "@/modules/planner";
+import { scaleNutrition } from "@/modules/nutrition";
+
+describe("Module Planner — Plan de la semaine", () => {
+  it("calcule le lundi de la semaine quelle que soit la date (y compris dimanche)", () => {
+    // 2026-12-06 est un dimanche -> lundi doit être 2026-11-30
+    expect(getWeekStartMonday("2026-12-06")).toBe("2026-11-30");
+    // 2026-12-07 est un lundi -> lundi reste 2026-12-07
+    expect(getWeekStartMonday("2026-12-07")).toBe("2026-12-07");
+
+    const days = getWeekDays("2026-12-07");
+    expect(days).toHaveLength(7);
+    expect(days[0]?.shortName).toBe("Lun");
+    expect(days[6]?.shortName).toBe("Dim");
+    expect(days[6]?.iso).toBe("2026-12-13");
+  });
+
+  it("calcule la progression, les calories validées et les jours complétés à 100%", () => {
+    const days = getWeekDays("2026-12-07");
+    const template = buildBalancedDietDayTemplate();
+    expect(template.length).toBeGreaterThanOrEqual(8);
+
+    const first = template[0]!;
+    const second = template[1]!;
+
+    const planned: PlannedItem[] = [
+      {
+        id: "1",
+        date: "2026-12-07",
+        mealType: "breakfast",
+        food: first.food,
+        quantityGrams: first.quantityGrams,
+        plannedNutrition: scaleNutrition(
+          first.food.nutritionPer100g,
+          first.quantityGrams,
+        ),
+        checked: true,
+        checkedAt: "2026-12-07T08:00:00Z",
+        linkedDiaryEntryId: "d1",
+      },
+      {
+        id: "2",
+        date: "2026-12-08",
+        mealType: "breakfast",
+        food: second.food,
+        quantityGrams: second.quantityGrams,
+        plannedNutrition: scaleNutrition(
+          second.food.nutritionPer100g,
+          second.quantityGrams,
+        ),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+    ];
+
+    const summary = computeWeekProgress(days, planned);
+    expect(summary.totalItems).toBe(2);
+    expect(summary.checkedItems).toBe(1);
+    expect(summary.completionPct).toBe(50);
+    expect(summary.completedDaysCount).toBe(1);
+    expect(summary.consumedCalories).toBe(planned[0]!.plannedNutrition.calories);
+    expect(summary.plannedCalories).toBe(
+      planned[0]!.plannedNutrition.calories +
+        planned[1]!.plannedNutrition.calories,
+    );
+  });
+});

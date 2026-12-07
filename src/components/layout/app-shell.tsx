@@ -1,0 +1,173 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  BarChart3,
+  BookOpen,
+  CalendarCheck2,
+  ChefHat,
+  Database,
+  ScanLine,
+  Search,
+  Settings,
+  Sparkles,
+  UserCheck,
+} from "lucide-react";
+import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
+import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
+import { cn } from "@/lib/utils";
+
+const NAV_ITEMS = [
+  { href: "/", label: "Journal", icon: BookOpen },
+  { href: "/plan", label: "Plan semaine", icon: CalendarCheck2 },
+  { href: "/foods", label: "Aliments", icon: Search },
+  { href: "/scan", label: "Scanner", icon: ScanLine },
+  { href: "/recipes", label: "Recettes", icon: ChefHat },
+  { href: "/stats", label: "Stats", icon: BarChart3 },
+  { href: "/settings", label: "Objectifs", icon: Settings },
+] as const;
+
+interface AppShellProps {
+  children: React.ReactNode;
+  dbReady: boolean;
+}
+
+export function AppShell({ children, dbReady }: AppShellProps) {
+  const pathname = usePathname();
+  const { profile } = useOnboardingProfile();
+
+  return (
+    <div className="flex min-h-screen flex-col md:flex-row">
+      <OnboardingGate />
+      {/* Sidebar Desktop */}
+      <aside className="hidden w-64 shrink-0 border-r border-border bg-card md:flex md:flex-col">
+        <div className="flex h-16 items-center gap-2.5 border-b border-border px-5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div className="flex flex-col">
+            <span className="text-base font-bold tracking-tight">
+              EatScanAI
+            </span>
+            <span className="text-[11px] text-muted-foreground">
+              Nutrition haute précision
+            </span>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3">
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            const active =
+              href === "/" ? pathname === "/" : pathname.startsWith(href);
+            return (
+              <Link
+                key={href}
+                href={href}
+                className={cn(
+                  "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
+                  active
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="space-y-2 border-t border-border p-4">
+          <Link
+            href="/onboarding"
+            className="flex items-center gap-2.5 rounded-xl border border-border bg-background px-3 py-2 text-xs transition-colors hover:border-primary/40 hover:bg-muted/50"
+          >
+            <UserCheck className="h-4 w-4 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <p className="truncate font-semibold text-foreground">
+                {profile?.input.firstName?.trim()
+                  ? profile.input.firstName.trim()
+                  : "Profil morphologique"}
+              </p>
+              <p className="truncate text-muted-foreground">
+                {profile?.completed
+                  ? `IMC ${profile.plan.bmi} • Refaire le bilan`
+                  : "Calibrer mes objectifs"}
+              </p>
+            </div>
+          </Link>
+
+          <div className="flex items-center gap-2.5 rounded-xl bg-muted/70 px-3 py-2 text-xs">
+            <Database
+              className={cn(
+                "h-4 w-4 shrink-0",
+                dbReady ? "text-emerald-600" : "text-amber-500",
+              )}
+            />
+            <div className="min-w-0">
+              <p className="font-medium text-foreground">
+                {dbReady ? "PostgreSQL connecté" : "Stockage local actif"}
+              </p>
+              <p className="truncate text-muted-foreground">
+                {dbReady ? "Synchronisation prête" : "Ajoute DATABASE_URL"}
+              </p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* En-tête Mobile (compatible encoche / Dynamic Island iPhone) */}
+      <header className="safe-top sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur-md md:hidden">
+        <div className="flex h-14 items-center justify-between px-4">
+          <Link href="/" className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <span className="font-bold tracking-tight">EatScanAI</span>
+          </Link>
+          <span
+            className={cn(
+              "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+              dbReady
+                ? "bg-emerald-500/10 text-emerald-600"
+                : "bg-amber-500/10 text-amber-600",
+            )}
+          >
+            {dbReady ? "DB prête" : "Mode local"}
+          </span>
+        </div>
+      </header>
+
+      {/* Contenu principal */}
+      <main className="flex-1 pb-24 md:pb-8">
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-8">
+          {children}
+        </div>
+      </main>
+
+      {/* Barre inférieure Mobile (compatible barre Home iPhone) */}
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur-md md:hidden">
+        <div className="flex h-16 items-center justify-around px-2">
+          {NAV_ITEMS.slice(0, 5).map(({ href, label, icon: Icon }) => {
+            const active =
+              href === "/" ? pathname === "/" : pathname.startsWith(href);
+            return (
+              <Link
+                key={href}
+                href={href}
+                className={cn(
+                  "flex flex-col items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors",
+                  active ? "text-primary" : "text-muted-foreground",
+                )}
+              >
+                <Icon className="h-5 w-5" />
+                <span>{label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

@@ -1,0 +1,1348 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  BookmarkPlus,
+  CalendarClock,
+  CheckCircle2,
+  ChefHat,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Heart,
+  Pencil,
+  Plus,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { FoodSearchPanel } from "@/components/foods/food-search-panel";
+import {
+  MEAL_TYPES,
+  formatLocalDateIso,
+  useDiary,
+  type MealType,
+} from "@/modules/diary";
+import {
+  computeRecipeNutritionPer100g,
+  scaleNutrition,
+  sumNutrition,
+} from "@/modules/nutrition";
+import {
+  RECIPES_CATALOG,
+  getDailySuggestedRecipes,
+  recipeToFoodItem,
+  searchCatalogRecipes,
+  useRecipes,
+  type CatalogRecipe,
+  type RecipeIngredient,
+  type SavedRecipe,
+} from "@/modules/recipes";
+import { cn } from "@/lib/utils";
+
+const MEAL_FILTER_OPTIONS: Array<{ id: MealType | "all"; label: string }> = [
+  { id: "all", label: "Tous" },
+  { id: "breakfast", label: "Petit-déj" },
+  { id: "lunch", label: "Déjeuner" },
+  { id: "dinner", label: "Dîner" },
+  { id: "snack", label: "Collation" },
+];
+
+const TAG_FILTER_OPTIONS = [
+  "all",
+  "Riche en protéines",
+  "Sèche",
+  "Rapide",
+  "Végétarien",
+  "Végan",
+  "Oméga-3",
+  "Low-carb",
+] as const;
+
+const MEAL_BADGE_META: Record<
+  MealType,
+  { label: string; badgeClass: string }
+> = {
+  breakfast: {
+    label: "Petit-déj",
+    badgeClass: "bg-amber-500/90 text-white",
+  },
+  lunch: {
+    label: "Déjeuner",
+    badgeClass: "bg-emerald-600/90 text-white",
+  },
+  dinner: {
+    label: "Dîner",
+    badgeClass: "bg-indigo-600/90 text-white",
+  },
+  snack: {
+    label: "Collation",
+    badgeClass: "bg-rose-500/90 text-white",
+  },
+};
+
+const AI_PHOTO_CACHE_KEY = "eatscanai.meal-photos.v1";
+const FAVORITES_STORAGE_KEY = "eatscanai.favorite-recipes.v1";
+
+/** Plats qui disposent déjà de leur photo studio exacte dans /public/meals/ */
+const STUDIO_MATCHED_IDS = new Set([
+  "cat-porridge-skyr-banane",
+  "cat-bowl-poulet-riz-brocoli",
+  "cat-saumon-patate-douce-brocoli",
+  "cat-snack-skyr-fraises-chocolat",
+]);
+
+export function RecipesView() {
+  const { recipes, saveRecipe, deleteRecipe } = useRecipes();
+  const { customFoods, addFoodToMeal, todayIso } = useDiary();
+
+  // Photos dédiées aux plats du jour (générées automatiquement 1 seule fois) & Favoris
+  const [generatedPhotos, setGeneratedPhotos] = useState<
+    Record<string, string>
+  >({});
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+
+  // Recherche & filtres
+  const [searchQuery, setSearchQuery] = useState("");
+  const [mealFilter, setMealFilter] = useState<MealType | "all" | "favorites">(
+    "all",
+  );
+  const [tagFilter, setTagFilter] = useState<string>("all");
+  const [showAllCatalog, setShowAllCatalog] = useState(false);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  // État du créateur / éditeur de plat
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | undefined>(undefined);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [servings, setServings] = useState("1");
+  const [cookedWeight, setCookedWeight] = useState("");
+  const [ingredients, setIngredients] = useState<RecipeIngredient[]>([]);
+  const [ingredientPickerOpen, setIngredientPickerOpen] = useState(false);
+
+  // Modale rapide d'ajout d'un plat enregistré au Journal
+  const [addingRecipe, setAddingRecipe] = useState<SavedRecipe | null>(null);
+  const [addMealType, setAddMealType] = useState<MealType>("lunch");
+  const [addPortions, setAddPortions] = useState("1");
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncLocal = () => {
+      try {
+        const rawPhotos = window.localStorage.getItem(AI_PHOTO_CACHE_KEY);
+        if (rawPhotos) {
+          setGeneratedPhotos(JSON.parse(rawPhotos) as Record<string, string>);
+        }
+        const rawFavs = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+        if (rawFavs) {
+          const parsed = JSON.parse(rawFavs);
+          if (Array.isArray(parsed)) setFavoriteIds(parsed as string[]);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    syncLocal();
+    window.addEventListener("storage", syncLocal);
+    return () => window.removeEventListener("storage", syncLocal);
+  }, []);
+
+  function notify(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2800);
+  }
+
+  function toggleExpanded(id: string) {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  function toggleFavorite(recipeId: string, recipeName: string) {
+    setFavoriteIds((prev) => {
+      const exists = prev.includes(recipeId);
+      const next = exists
+        ? prev.filter((id) => id !== recipeId)
+        : [recipeId, ...prev];
+      try {
+        window.localStorage.setItem(
+          FAVORITES_STORAGE_KEY,
+          JSON.stringify(next),
+        );
+      } catch {
+        // Ignore quota
+      }
+      notify(
+        exists
+          ? `"${recipeName}" retiré de tes favoris.`
+          : `"${recipeName}" ajouté à tes favoris ❤️`,
+      );
+      return next;
+    });
+  }
+
+  // Propositions automatiques du jour (verrouillées toute la journée, changent le lendemain)
+  const dailySuggestions = useMemo(
+    () => getDailySuggestedRecipes(todayIso || "2026-12-07"),
+    [todayIso],
+  );
+
+  // Charge automatiquement une photo exacte (cachée sur disque) pour les plats du jour
+  useEffect(() => {
+    if (!todayIso) return;
+    let cancelled = false;
+
+    for (const recipe of dailySuggestions) {
+      if (STUDIO_MATCHED_IDS.has(recipe.id)) continue;
+      if (generatedPhotos[recipe.id]) continue;
+
+      void fetch("/api/ai/meal-photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipeId: recipe.id,
+          recipeName: recipe.name,
+          ingredients: recipe.ingredients.map((i) => i.food.name),
+        }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { imageUrl?: string } | null) => {
+          if (cancelled || !data?.imageUrl) return;
+          setGeneratedPhotos((prev) => {
+            const next = { ...prev, [recipe.id]: data.imageUrl! };
+            try {
+              window.localStorage.setItem(
+                AI_PHOTO_CACHE_KEY,
+                JSON.stringify(next),
+              );
+            } catch {
+              // Ignore
+            }
+            return next;
+          });
+        })
+        .catch(() => {
+          // Garde silencieusement la photo par défaut si Gemini non configuré
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dailySuggestions, generatedPhotos, todayIso]);
+
+  const dailyMenuTotals = useMemo(
+    () => sumNutrition(dailySuggestions.map((r) => r.totalNutrition)),
+    [dailySuggestions],
+  );
+
+  // Filtrage de mes plats enregistrés
+  const filteredMyRecipes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return recipes;
+    return recipes.filter((r) => {
+      const ingText = r.ingredients.map((i) => i.food.name).join(" ");
+      return `${r.name} ${r.description ?? ""} ${ingText}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [recipes, searchQuery]);
+
+  // Recherche dans les 44 recettes (+ filtre Favoris)
+  const filteredCatalogRecipes = useMemo(() => {
+    const base = searchCatalogRecipes(
+      searchQuery,
+      mealFilter === "favorites" ? "all" : mealFilter,
+      tagFilter,
+    );
+    if (mealFilter === "favorites") {
+      return base.filter((r) => favoriteIds.includes(r.id));
+    }
+    return base;
+  }, [searchQuery, mealFilter, tagFilter, favoriteIds]);
+
+  const visibleCatalogRecipes = showAllCatalog
+    ? filteredCatalogRecipes
+    : filteredCatalogRecipes.slice(0, 12);
+
+  function openNewBuilder() {
+    setEditingId(undefined);
+    setName("");
+    setDescription("");
+    setServings("1");
+    setCookedWeight("");
+    setIngredients([]);
+    setBuilderOpen(true);
+  }
+
+  function openEditBuilder(recipe: SavedRecipe) {
+    setEditingId(recipe.id);
+    setName(recipe.name);
+    setDescription(recipe.description ?? "");
+    setServings(String(recipe.servings));
+    setCookedWeight(
+      recipe.cookedWeightGrams ? String(recipe.cookedWeightGrams) : "",
+    );
+    setIngredients(recipe.ingredients);
+    setBuilderOpen(true);
+  }
+
+  function handleSaveCatalogToMyRecipes(recipe: CatalogRecipe) {
+    saveRecipe({
+      name: recipe.name,
+      description: recipe.description,
+      servings: recipe.servings,
+      ingredients: recipe.ingredients.map((ing) => ({
+        ...ing,
+        id: crypto.randomUUID(),
+      })),
+    });
+    notify(`"${recipe.name}" enregistré dans Mes plats !`);
+  }
+
+  function handleQuickAddCatalogToDiary(recipe: CatalogRecipe) {
+    const foodItem = recipeToFoodItem(recipe);
+    addFoodToMeal({
+      date: todayIso || formatLocalDateIso(),
+      mealType: recipe.mealType,
+      food: foodItem,
+      quantityGrams: foodItem.defaultServingGrams,
+    });
+    notify(
+      `"${recipe.name}" ajouté au ${MEAL_BADGE_META[recipe.mealType].label.toLowerCase()} d'aujourd'hui !`,
+    );
+  }
+
+  const parsedServings = Math.max(0.25, Number.parseFloat(servings) || 1);
+  const parsedCooked = Number.parseFloat(cookedWeight);
+  const validCooked =
+    Number.isFinite(parsedCooked) && parsedCooked > 0 ? parsedCooked : undefined;
+
+  const livePreview = useMemo(
+    () =>
+      computeRecipeNutritionPer100g(
+        ingredients.map((ing) => ({
+          nutritionPer100g: ing.food.nutritionPer100g,
+          quantityGrams: ing.quantityGrams,
+        })),
+        validCooked,
+      ),
+    [ingredients, validCooked],
+  );
+
+  const perPortionPreview = useMemo(() => {
+    if (livePreview.effectiveWeightGrams <= 0) return null;
+    const portionGrams = livePreview.effectiveWeightGrams / parsedServings;
+    return {
+      grams: Math.round(portionGrams),
+      totals: scaleNutrition(livePreview.per100g, portionGrams),
+    };
+  }, [livePreview, parsedServings]);
+
+  function handleSaveRecipe(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim() || ingredients.length === 0) return;
+
+    const saved = saveRecipe({
+      id: editingId,
+      name,
+      description,
+      servings: parsedServings,
+      cookedWeightGrams: validCooked ?? null,
+      ingredients,
+    });
+
+    setBuilderOpen(false);
+    notify(
+      editingId
+        ? `Plat "${saved.name}" mis à jour !`
+        : `Plat "${saved.name}" enregistré et disponible partout !`,
+    );
+  }
+
+  function handleConfirmAddRecipeToDiary() {
+    if (!addingRecipe) return;
+    const portionCount = Math.max(0.25, Number.parseFloat(addPortions) || 1);
+    const foodItem = recipeToFoodItem(addingRecipe);
+    const totalGrams = Math.round(foodItem.defaultServingGrams * portionCount);
+
+    addFoodToMeal({
+      date: todayIso || formatLocalDateIso(),
+      mealType: addMealType,
+      food: foodItem,
+      quantityGrams: totalGrams,
+    });
+
+    notify(
+      `Ajouté au journal : ${portionCount} portion(s) de "${addingRecipe.name}" (${totalGrams} g).`,
+    );
+    setAddingRecipe(null);
+  }
+
+  /**
+   * Carte éditoriale avec photo culinaire pour les "Idées du jour".
+   */
+  function renderDailyHeroCard(recipe: CatalogRecipe) {
+    const expandKey = `daily:${recipe.id}`;
+    const isExpanded = Boolean(expandedIds[expandKey]);
+    const photoSrc = generatedPhotos[recipe.id] ?? recipe.imageUrl;
+    const isFav = favoriteIds.includes(recipe.id);
+    const badge = MEAL_BADGE_META[recipe.mealType];
+
+    return (
+      <article
+        key={expandKey}
+        className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xs transition-all hover:border-primary/40 hover:shadow-md"
+      >
+        {/* Bandeau Photo culinaire */}
+        <div className="relative h-44 w-full overflow-hidden bg-muted">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={photoSrc}
+            alt={recipe.name}
+            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/10" />
+
+          {/* Badges supérieurs */}
+          <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                "rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-xs backdrop-blur-xs",
+                badge.badgeClass,
+              )}
+            >
+              {badge.label}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+                <Clock className="h-3 w-3" />
+                {recipe.prepMinutes} min
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(recipe.id, recipe.name)}
+                aria-label={
+                  isFav ? "Retirer des favoris" : "Ajouter aux favoris"
+                }
+                title={isFav ? "Retirer des favoris" : "Ajouter aux favoris"}
+                className={cn(
+                  "inline-flex h-7 w-7 items-center justify-center rounded-full shadow-xs backdrop-blur-xs transition-transform hover:scale-105",
+                  isFav
+                    ? "bg-rose-500 text-white"
+                    : "bg-white/90 text-slate-700 hover:bg-white",
+                )}
+              >
+                <Heart
+                  className={cn("h-3.5 w-3.5", isFav && "fill-current")}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Titre & Calories en surimpression lisible */}
+          <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
+            <h3 className="line-clamp-2 text-base font-bold leading-snug text-white drop-shadow-xs">
+              {recipe.name}
+            </h3>
+            <span className="shrink-0 rounded-lg bg-white/95 px-2 py-0.5 tabular-nums text-xs font-extrabold text-slate-900 shadow-xs">
+              {recipe.totalNutrition.calories} kcal
+            </span>
+          </div>
+        </div>
+
+        {/* Corps épuré */}
+        <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+          <div className="space-y-2.5">
+            <p className="line-clamp-2 text-xs text-muted-foreground">
+              {recipe.description}
+            </p>
+
+            {/* Ligne macros sobre avec pastilles colorées */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Prot. {recipe.totalNutrition.protein}g
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="h-2 w-2 rounded-full bg-sky-500" />
+                Gluc. {recipe.totalNutrition.carbs}g
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+                Lip. {recipe.totalNutrition.fat}g
+              </span>
+            </div>
+
+            {isExpanded && (
+              <div className="space-y-2.5 rounded-xl bg-muted/50 p-3 text-xs">
+                <div className="space-y-1">
+                  <p className="font-semibold text-foreground">Ingrédients :</p>
+                  {recipe.ingredients.map((ing) => (
+                    <div
+                      key={ing.id}
+                      className="flex items-center justify-between text-muted-foreground"
+                    >
+                      <span className="truncate pr-2">{ing.food.name}</span>
+                      <span className="shrink-0 tabular-nums font-medium text-foreground">
+                        {ing.quantityGrams} {ing.food.baseUnit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1 border-t border-border/60 pt-2">
+                  <p className="font-semibold text-foreground">Préparation :</p>
+                  <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
+                    {recipe.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Barre d'actions compacte */}
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+            <button
+              type="button"
+              onClick={() => toggleExpanded(expandKey)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {isExpanded ? "Masquer" : "Recette"}
+              {isExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSaveCatalogToMyRecipes(recipe)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                Enregistrer
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickAddCatalogToDiary(recipe)}
+                className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Journal
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  /**
+   * Carte compacte pour la bibliothèque complète (44 recettes).
+   */
+  function renderCatalogCard(recipe: CatalogRecipe) {
+    const expandKey = `catalog:${recipe.id}`;
+    const isExpanded = Boolean(expandedIds[expandKey]);
+    const isFav = favoriteIds.includes(recipe.id);
+    const badge = MEAL_BADGE_META[recipe.mealType];
+
+    return (
+      <Card key={expandKey} className="flex flex-col justify-between">
+        <CardHeader className="pb-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+              {badge.label}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Clock className="h-3 w-3" />
+                {recipe.prepMinutes} min
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(recipe.id, recipe.name)}
+                aria-label={
+                  isFav ? "Retirer des favoris" : "Ajouter aux favoris"
+                }
+                title={isFav ? "Retirer des favoris" : "Ajouter aux favoris"}
+                className={cn(
+                  "rounded-lg p-1 transition-colors",
+                  isFav
+                    ? "text-rose-500 hover:bg-rose-500/10"
+                    : "text-muted-foreground hover:bg-muted hover:text-rose-500",
+                )}
+              >
+                <Heart
+                  className={cn("h-3.5 w-3.5", isFav && "fill-current")}
+                />
+              </button>
+            </div>
+          </div>
+          <CardTitle className="mt-1 text-sm leading-snug">
+            {recipe.name}
+          </CardTitle>
+          <CardDescription className="line-clamp-2 text-xs">
+            {recipe.description}
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2 text-xs tabular-nums">
+            <strong className="text-orange-600 dark:text-orange-400">
+              {recipe.totalNutrition.calories} kcal
+            </strong>
+            <span className="text-muted-foreground">
+              P {recipe.totalNutrition.protein}g • G{" "}
+              {recipe.totalNutrition.carbs}g • L {recipe.totalNutrition.fat}g
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {recipe.tags.map((tag) => (
+              <span
+                key={tag}
+                className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+
+          {isExpanded && (
+            <div className="space-y-2 rounded-xl bg-muted/40 p-3 text-xs">
+              <div className="space-y-1">
+                <p className="font-semibold text-foreground">Ingrédients :</p>
+                {recipe.ingredients.map((ing) => (
+                  <div
+                    key={ing.id}
+                    className="flex items-center justify-between text-muted-foreground"
+                  >
+                    <span className="truncate pr-2">{ing.food.name}</span>
+                    <span className="shrink-0 tabular-nums font-medium text-foreground">
+                      {ing.quantityGrams} {ing.food.baseUnit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1 border-t border-border/60 pt-2">
+                <p className="font-semibold text-foreground">Préparation :</p>
+                <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
+                  {recipe.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => toggleExpanded(expandKey)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {isExpanded ? "Masquer" : "Recette"}
+              {isExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSaveCatalogToMyRecipes(recipe)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                Sauver
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickAddCatalogToDiary(recipe)}
+                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Journal
+              </button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-7">
+      {/* En-tête */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight">
+            Recettes &amp; menu du jour
+          </h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {RECIPES_CATALOG.length} idées de repas équilibrés, un menu visuel renouvelé chaque jour et tes propres plats pré-enregistrés.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openNewBuilder}
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs transition-opacity hover:opacity-90"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Créer un plat
+        </button>
+      </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Créateur / Éditeur de plat */}
+      {builderOpen && (
+        <Card className="border-primary/30">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>
+                {editingId ? "Modifier le plat" : "Nouveau plat pré-enregistré"}
+              </CardTitle>
+              <CardDescription>
+                Ajoute chaque ingrédient avec son poids : le calcul des 38 nutriments (par portion et pour 100g) est automatique.
+              </CardDescription>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBuilderOpen(false)}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </CardHeader>
+
+          <CardContent>
+            <form onSubmit={handleSaveRecipe} className="space-y-5">
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium">
+                    Nom du plat *
+                  </label>
+                  <input
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex: Bowl Poulet Riz Avocat"
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">
+                    Nombre de portions
+                  </label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    value={servings}
+                    onChange={(e) => setServings(e.target.value)}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm tabular-nums outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">
+                    Poids cuit final (g, opt.)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={cookedWeight}
+                    onChange={(e) => setCookedWeight(e.target.value)}
+                    placeholder={`Auto (${livePreview.rawWeightGrams}g)`}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm tabular-nums outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Notes / Préparation (optionnel)
+                </label>
+                <input
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Ex: Cuisson poêle 10 min, sauce soja légère..."
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">
+                    Ingrédients ({ingredients.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setIngredientPickerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Ajouter un aliment
+                  </button>
+                </div>
+
+                {ingredients.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                    Aucun ingrédient encore. Clique sur{" "}
+                    <strong>+ Ajouter un aliment</strong> pour composer ton plat.
+                  </div>
+                ) : (
+                  <ul className="space-y-2">
+                    {ingredients.map((ing) => {
+                      const scaled = scaleNutrition(
+                        ing.food.nutritionPer100g,
+                        ing.quantityGrams,
+                      );
+                      return (
+                        <li
+                          key={ing.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background p-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">
+                              {ing.food.name}
+                            </p>
+                            <p className="tabular-nums text-xs text-muted-foreground">
+                              {scaled.calories} kcal • P {scaled.protein}g • G{" "}
+                              {scaled.carbs}g • L {scaled.fat}g
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={1}
+                              step={5}
+                              value={ing.quantityGrams}
+                              onChange={(e) => {
+                                const val = Number.parseFloat(e.target.value);
+                                if (!Number.isFinite(val) || val <= 0) return;
+                                setIngredients((prev) =>
+                                  prev.map((item) =>
+                                    item.id === ing.id
+                                      ? { ...item, quantityGrams: val }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                              className="w-20 rounded-lg border border-border bg-card px-2 py-1 text-right text-sm font-semibold tabular-nums outline-none focus:border-primary"
+                            />
+                            <span className="text-xs text-muted-foreground">
+                              {ing.food.baseUnit}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIngredients((prev) =>
+                                  prev.filter((item) => item.id !== ing.id),
+                                )
+                              }
+                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                              aria-label={`Retirer ${ing.food.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {perPortionPreview && (
+                <div className="grid gap-3 rounded-2xl bg-muted/50 p-4 sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                      Par portion ({perPortionPreview.grams} g)
+                    </p>
+                    <p className="mt-1 tabular-nums text-xl font-extrabold">
+                      {perPortionPreview.totals.calories} kcal
+                    </p>
+                    <p className="tabular-nums text-xs text-muted-foreground">
+                      P {perPortionPreview.totals.protein}g • G{" "}
+                      {perPortionPreview.totals.carbs}g • L{" "}
+                      {perPortionPreview.totals.fat}g • Fibres{" "}
+                      {perPortionPreview.totals.fiber}g
+                    </p>
+                  </div>
+                  <div className="border-t border-border/60 pt-2 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Plat entier ({livePreview.effectiveWeightGrams} g) • Pour 100 g
+                    </p>
+                    <p className="mt-1 tabular-nums text-sm font-semibold">
+                      Total : {livePreview.totalNutrition.calories} kcal
+                    </p>
+                    <p className="tabular-nums text-xs text-muted-foreground">
+                      100g : {livePreview.per100g.calories} kcal • P{" "}
+                      {livePreview.per100g.protein}g • G{" "}
+                      {livePreview.per100g.carbs}g • L{" "}
+                      {livePreview.per100g.fat}g
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBuilderOpen(false)}
+                  className="rounded-lg border border-border px-3.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={!name.trim() || ingredients.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Enregistrer le plat
+                </button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* SECTION 1 : MENU DU JOUR VISUEL & AÉRÉ */}
+      <section className="space-y-4 rounded-3xl border border-border/80 bg-card/50 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <h2 className="text-base font-bold">
+                Idées de repas proposées aujourd&apos;hui
+              </h2>
+            </div>
+            <p className="mt-0.5 tabular-nums text-xs text-muted-foreground">
+              Total du menu :{" "}
+              <strong className="text-foreground">
+                {dailyMenuTotals.calories} kcal
+              </strong>{" "}
+              • Prot. {dailyMenuTotals.protein}g • Gluc.{" "}
+              {dailyMenuTotals.carbs}g • Lip. {dailyMenuTotals.fat}g
+            </p>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 self-start whitespace-nowrap rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground sm:self-auto">
+            <CalendarClock className="h-3.5 w-3.5 text-primary" />
+            Renouvelé demain
+          </span>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {dailySuggestions.map((recipe) => renderDailyHeroCard(recipe))}
+        </div>
+      </section>
+
+      {/* SECTION 2 : RECHERCHE & BIBLIOTHÈQUE (44 RECETTES + MES PLATS) */}
+      <section className="space-y-4">
+        <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">
+                Rechercher une recette à refaire
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Explore {RECIPES_CATALOG.length} recettes équilibrées par nom, ingrédient ou objectif.
+              </p>
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setShowAllCatalog(false);
+              }}
+              placeholder="Ex : poulet, saumon, avocat, skyr, lentilles, pancakes, omelette, wok..."
+              className="w-full rounded-xl border border-border bg-background py-2 pl-10 pr-4 text-sm outline-none focus:border-primary"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {MEAL_FILTER_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setMealFilter(opt.id);
+                  setShowAllCatalog(false);
+                }}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                  mealFilter === opt.id
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMealFilter("favorites");
+                setShowAllCatalog(false);
+              }}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                mealFilter === "favorites"
+                  ? "bg-rose-500 text-white"
+                  : "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-400",
+              )}
+            >
+              <Heart
+                className={cn(
+                  "h-3 w-3",
+                  mealFilter === "favorites" && "fill-current",
+                )}
+              />
+              Favoris ({favoriteIds.length})
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
+            {TAG_FILTER_OPTIONS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => {
+                  setTagFilter(tag);
+                  setShowAllCatalog(false);
+                }}
+                className={cn(
+                  "rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  tagFilter === tag
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tag === "all" ? "Tous les styles" : tag}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Mes plats pré-enregistrés */}
+        {recipes.length > 0 && (
+          <div className="space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
+              <ChefHat className="h-4 w-4 text-amber-500" />
+              Mes plats pré-enregistrés ({filteredMyRecipes.length})
+            </h3>
+
+            {filteredMyRecipes.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Aucun de tes plats enregistrés ne correspond à &laquo; {searchQuery} &raquo;.
+              </p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {filteredMyRecipes.map((recipe) => {
+                  const portionGrams = Math.round(
+                    recipe.effectiveWeightGrams /
+                      Math.max(0.25, recipe.servings),
+                  );
+                  const perPortion = scaleNutrition(
+                    recipe.per100g,
+                    portionGrams,
+                  );
+
+                  return (
+                    <Card
+                      key={recipe.id}
+                      className="flex flex-col justify-between"
+                    >
+                      <CardHeader className="pb-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <CardTitle className="flex items-center gap-2 text-sm">
+                              <UtensilsCrossed className="h-4 w-4 shrink-0 text-primary" />
+                              <span className="truncate">{recipe.name}</span>
+                            </CardTitle>
+                            <CardDescription className="text-xs">
+                              {recipe.servings} portion(s) • 1 portion ={" "}
+                              {portionGrams} g
+                            </CardDescription>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditBuilder(recipe)}
+                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              title="Modifier ce plat"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteRecipe(recipe.id)}
+                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                              title="Supprimer ce plat"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </CardHeader>
+
+                      <CardContent className="space-y-3">
+                        <div className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2 text-xs tabular-nums">
+                          <strong className="text-orange-600 dark:text-orange-400">
+                            {perPortion.calories} kcal
+                          </strong>
+                          <span className="text-muted-foreground">
+                            P {perPortion.protein}g • G {perPortion.carbs}g • L{" "}
+                            {perPortion.fat}g
+                          </span>
+                        </div>
+
+                        <div className="space-y-1 text-xs text-muted-foreground">
+                          {recipe.ingredients.map((ing) => (
+                            <div
+                              key={ing.id}
+                              className="flex items-center justify-between"
+                            >
+                              <span className="truncate pr-2">
+                                {ing.food.name}
+                              </span>
+                              <span className="shrink-0 tabular-nums font-medium text-foreground">
+                                {ing.quantityGrams} {ing.food.baseUnit}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingRecipe(recipe);
+                            setAddPortions("1");
+                          }}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Ajouter au Journal
+                        </button>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Catalogue complet de 44 recettes */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-foreground">
+              Bibliothèque de recettes ({filteredCatalogRecipes.length})
+            </h3>
+          </div>
+
+          {filteredCatalogRecipes.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+              Aucune recette trouvée avec ces filtres. Essaie un autre mot-clé ou crée ton propre plat !
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleCatalogRecipes.map((recipe) =>
+                  renderCatalogCard(recipe),
+                )}
+              </div>
+
+              {filteredCatalogRecipes.length > 12 && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCatalog((v) => !v)}
+                    className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    {showAllCatalog
+                      ? "Afficher moins"
+                      : `Voir toutes les ${filteredCatalogRecipes.length} recettes`}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Modale de sélection d'ingrédients pour le plat */}
+      {ingredientPickerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setIngredientPickerOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold">
+                  Choisir un ingrédient pour ton plat
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Recherche dans Ciqual, Fast-food, Supermarché ou Estimation IA.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIngredientPickerOpen(false)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <FoodSearchPanel
+              compact
+              hideMealSelector
+              excludeRecipes
+              actionLabel="Ajouter cet ingrédient au plat"
+              customFoods={customFoods}
+              onAddFood={({ food, quantityGrams }) => {
+                setIngredients((prev) => [
+                  ...prev,
+                  {
+                    id: crypto.randomUUID(),
+                    food,
+                    quantityGrams,
+                  },
+                ]);
+                setIngredientPickerOpen(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Modale rapide d'ajout d'un plat au Journal */}
+      {addingRecipe && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setAddingRecipe(null)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">{addingRecipe.name}</h3>
+                <p className="text-xs text-muted-foreground">
+                  Choisis le repas et le nombre de portions consommées.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddingRecipe(null)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {MEAL_TYPES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setAddMealType(m.id)}
+                  className={cn(
+                    "rounded-xl border px-3 py-2 text-xs font-medium",
+                    addMealType === m.id
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-muted-foreground",
+                  )}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">
+                Nombre de portions
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0.25}
+                  step={0.25}
+                  value={addPortions}
+                  onChange={(e) => setAddPortions(e.target.value)}
+                  className="w-24 rounded-xl border border-border bg-background px-3 py-2 text-sm font-bold tabular-nums outline-none focus:border-primary"
+                />
+                {["0.5", "1", "1.5", "2"].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setAddPortions(p)}
+                    className="rounded-lg bg-muted px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    {p}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setAddingRecipe(null)}
+                className="rounded-lg border border-border px-3.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmAddRecipeToDiary}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter au Journal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

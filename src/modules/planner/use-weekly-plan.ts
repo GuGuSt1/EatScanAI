@@ -1,0 +1,291 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { requestFoodEnrichment } from "@/modules/ai-agent/client";
+import { useDiary, type MealType } from "@/modules/diary";
+import type { FoodItem } from "@/modules/foods";
+import { scaleNutrition } from "@/modules/nutrition";
+import { buildBalancedDietDayTemplate } from "./presets";
+import type { PlannedItem } from "./types";
+
+const PLAN_STORAGE_KEY = "eatscanai.weekly-plan.v1";
+
+function readPlanStorage(): PlannedItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(PLAN_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PlannedItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePlanStorage(items: PlannedItem[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(items));
+    window.dispatchEvent(new Event("eatscanai-plan-updated"));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function useWeeklyPlan() {
+  const [items, setItems] = useState<PlannedItem[]>([]);
+  const { addFoodToMeal, removeEntry, todayIso, customFoods, goals } = useDiary();
+
+  useEffect(() => {
+    const sync = () => setItems(readPlanStorage());
+    sync();
+
+    window.addEventListener("storage", sync);
+    window.addEventListener("eatscanai-plan-updated", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("eatscanai-plan-updated", sync);
+    };
+  }, []);
+
+  const updateItems = useCallback(
+    (updater: (prev: PlannedItem[]) => PlannedItem[]) => {
+      setItems((prev) => {
+        const next = updater(prev);
+        writePlanStorage(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const addPlannedFood = useCallback(
+    (params: {
+      date: string;
+      mealType: MealType;
+      food: FoodItem;
+      quantityGrams: number;
+    }) => {
+      const { date, mealType, food, quantityGrams } = params;
+      if (!Number.isFinite(quantityGrams) || quantityGrams <= 0) return;
+
+      const qty = Math.round(quantityGrams * 10) / 10;
+      const itemId = crypto.randomUUID();
+      const plannedItem: PlannedItem = {
+        id: itemId,
+        date,
+        mealType,
+        food,
+        quantityGrams: qty,
+        plannedNutrition: scaleNutrition(food.nutritionPer100g, qty),
+        enrichmentStatus: "loading",
+        aiIntel: null,
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      };
+
+      updateItems((prev) => [...prev, plannedItem]);
+
+      // Enrichissement automatique par l'Agent IA dès l'ajout au plan
+      void requestFoodEnrichment(food, qty).then((enriched) => {
+        updateItems((prev) =>
+          prev.map((item) => {
+            if (item.id !== itemId) return item;
+            if (!enriched) {
+              return { ...item, enrichmentStatus: "error" };
+            }
+            const enrichedFood: FoodItem = {
+              ...item.food,
+              nutritionPer100g: enriched.mergedNutritionPer100g,
+            };
+            return {
+              ...item,
+              food: enrichedFood,
+              plannedNutrition: scaleNutrition(
+                enriched.mergedNutritionPer100g,
+                item.quantityGrams,
+              ),
+              enrichmentStatus: "done",
+              aiIntel: enriched.intel,
+            };
+          }),
+        );
+      });
+    },
+    [updateItems],
+  );
+
+  const removePlannedItem = useCallback(
+    (itemId: string) => {
+      updateItems((prev) => {
+        const target = prev.find((i) => i.id === itemId);
+        if (target?.linkedDiaryEntryId) {
+          removeEntry(target.linkedDiaryEntryId);
+        }
+        return prev.filter((i) => i.id !== itemId);
+      });
+    },
+    [removeEntry, updateItems],
+  );
+
+  /**
+   * Coche ou décoche un aliment planifié et synchronise automatiquement
+   * le Journal Quotidien (ajout au check, retrait au uncheck).
+   */
+  const togglePlannedItem = useCallback(
+    (itemId: string) => {
+      updateItems((prev) =>
+        prev.map((item) => {
+          if (item.id !== itemId) return item;
+
+          if (!item.checked) {
+            const diaryEntryId = addFoodToMeal({
+              date: item.date,
+              mealType: item.mealType,
+              food: item.food,
+              quantityGrams: item.quantityGrams,
+              existingIntel: item.aiIntel ?? null,
+            });
+            return {
+              ...item,
+              checked: true,
+              checkedAt: new Date().toISOString(),
+              linkedDiaryEntryId: diaryEntryId,
+            };
+          }
+
+          if (item.linkedDiaryEntryId) {
+            removeEntry(item.linkedDiaryEntryId);
+          }
+          return {
+            ...item,
+            checked: false,
+            checkedAt: null,
+            linkedDiaryEntryId: null,
+          };
+        }),
+      );
+    },
+    [addFoodToMeal, removeEntry, updateItems],
+  );
+
+  /**
+   * Coche en un clic tous les aliments non encore cochés d'un repas.
+   */
+  const checkAllInMeal = useCallback(
+    (date: string, mealType: MealType) => {
+      updateItems((prev) =>
+        prev.map((item) => {
+          if (item.date !== date || item.mealType !== mealType || item.checked) {
+            return item;
+          }
+          const diaryEntryId = addFoodToMeal({
+            date: item.date,
+            mealType: item.mealType,
+            food: item.food,
+            quantityGrams: item.quantityGrams,
+            existingIntel: item.aiIntel ?? null,
+          });
+          return {
+            ...item,
+            checked: true,
+            checkedAt: new Date().toISOString(),
+            linkedDiaryEntryId: diaryEntryId,
+          };
+        }),
+      );
+    },
+    [addFoodToMeal, updateItems],
+  );
+
+  /**
+   * Copie le plan d'une journée vers toutes les autres dates fournies
+   * (pratique pour préparer sa semaine de régime en 10 secondes).
+   */
+  const copyDayToDates = useCallback(
+    (sourceDate: string, targetDates: string[]) => {
+      updateItems((prev) => {
+        const sourceItems = prev.filter((i) => i.date === sourceDate);
+        if (sourceItems.length === 0) return prev;
+
+        const additions: PlannedItem[] = [];
+        for (const targetDate of targetDates) {
+          if (targetDate === sourceDate) continue;
+          for (const src of sourceItems) {
+            additions.push({
+              ...src,
+              id: crypto.randomUUID(),
+              date: targetDate,
+              checked: false,
+              checkedAt: null,
+              linkedDiaryEntryId: null,
+            });
+          }
+        }
+        return [...prev, ...additions];
+      });
+    },
+    [updateItems],
+  );
+
+  /**
+   * Remplit une journée (ou toute la semaine) avec le modèle de régime équilibré.
+   */
+  const applyStarterTemplate = useCallback(
+    (dates: string[]) => {
+      const template = buildBalancedDietDayTemplate();
+      updateItems((prev) => {
+        const additions: PlannedItem[] = [];
+        for (const date of dates) {
+          for (const entry of template) {
+            additions.push({
+              id: crypto.randomUUID(),
+              date,
+              mealType: entry.mealType,
+              food: entry.food,
+              quantityGrams: entry.quantityGrams,
+              plannedNutrition: scaleNutrition(
+                entry.food.nutritionPer100g,
+                entry.quantityGrams,
+              ),
+              checked: false,
+              checkedAt: null,
+              linkedDiaryEntryId: null,
+            });
+          }
+        }
+        return [...prev, ...additions];
+      });
+    },
+    [updateItems],
+  );
+
+  const clearDayPlan = useCallback(
+    (date: string) => {
+      updateItems((prev) => {
+        for (const item of prev) {
+          if (item.date === date && item.linkedDiaryEntryId) {
+            removeEntry(item.linkedDiaryEntryId);
+          }
+        }
+        return prev.filter((item) => item.date !== date);
+      });
+    },
+    [removeEntry, updateItems],
+  );
+
+  return {
+    items,
+    todayIso,
+    customFoods,
+    goals,
+    addPlannedFood,
+    removePlannedItem,
+    togglePlannedItem,
+    checkAllInMeal,
+    copyDayToDates,
+    applyStarterTemplate,
+    clearDayPlan,
+  };
+}

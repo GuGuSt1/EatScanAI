@@ -1,0 +1,560 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  CalendarCheck2,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Flame,
+  Plus,
+  Sparkles,
+  Target,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { FoodIntelBadge } from "@/components/ai/food-intel-badge";
+import { FoodSearchPanel } from "@/components/foods/food-search-panel";
+import { MEAL_TYPES, shiftIsoDate, type MealType } from "@/modules/diary";
+import { sumNutrition } from "@/modules/nutrition";
+import {
+  computeWeekProgress,
+  formatWeekRangeLabel,
+  getWeekDays,
+  getWeekStartMonday,
+  useWeeklyPlan,
+} from "@/modules/planner";
+import { cn } from "@/lib/utils";
+
+export function WeeklyPlanView() {
+  const {
+    items,
+    todayIso,
+    customFoods,
+    goals,
+    addPlannedFood,
+    removePlannedItem,
+    togglePlannedItem,
+    checkAllInMeal,
+    copyDayToDates,
+    applyStarterTemplate,
+    clearDayPlan,
+  } = useWeeklyPlan();
+
+  const [weekMondayOverride, setWeekMondayOverride] = useState<string | null>(
+    null,
+  );
+  const [selectedDayOverride, setSelectedDayOverride] = useState<string | null>(
+    null,
+  );
+  const [modalMealType, setModalMealType] = useState<MealType | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const currentWeekMonday = useMemo(
+    () => (todayIso ? getWeekStartMonday(todayIso) : ""),
+    [todayIso],
+  );
+  const activeMonday = weekMondayOverride ?? currentWeekMonday;
+
+  const weekDays = useMemo(
+    () => (activeMonday ? getWeekDays(activeMonday) : []),
+    [activeMonday],
+  );
+
+  const selectedDate = useMemo(() => {
+    if (selectedDayOverride && weekDays.some((d) => d.iso === selectedDayOverride)) {
+      return selectedDayOverride;
+    }
+    if (todayIso && weekDays.some((d) => d.iso === todayIso)) {
+      return todayIso;
+    }
+    return weekDays[0]?.iso ?? "";
+  }, [selectedDayOverride, todayIso, weekDays]);
+
+  const weekSummary = useMemo(
+    () => computeWeekProgress(weekDays, items),
+    [weekDays, items],
+  );
+
+  const dayItems = useMemo(
+    () => items.filter((item) => item.date === selectedDate),
+    [items, selectedDate],
+  );
+
+  const dayPlannedTotals = useMemo(
+    () => sumNutrition(dayItems.map((i) => i.plannedNutrition)),
+    [dayItems],
+  );
+
+  const dayConsumedTotals = useMemo(
+    () =>
+      sumNutrition(
+        dayItems.filter((i) => i.checked).map((i) => i.plannedNutrition),
+      ),
+    [dayItems],
+  );
+
+  const activeDayInfo = weekDays.find((d) => d.iso === selectedDate);
+
+  function notify(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2600);
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* En-tête & navigation de semaine */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+            <CalendarCheck2 className="h-3.5 w-3.5" />
+            Synchronisé avec le Journal
+          </span>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
+            Plan de la semaine
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Planifie tes repas de la semaine puis coche chaque aliment dès que tu l&apos;as mangé pour remplir ton objectif.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center rounded-xl border border-border bg-card p-1">
+            <button
+              type="button"
+              disabled={!activeMonday}
+              onClick={() => {
+                const prev = shiftIsoDate(activeMonday, -7);
+                setWeekMondayOverride(prev);
+                setSelectedDayOverride(prev);
+              }}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              aria-label="Semaine précédente"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWeekMondayOverride(null);
+                setSelectedDayOverride(null);
+              }}
+              className="px-3 py-1 text-xs font-medium text-foreground hover:text-primary"
+            >
+              {formatWeekRangeLabel(activeMonday)}
+            </button>
+            <button
+              type="button"
+              disabled={!activeMonday}
+              onClick={() => {
+                const next = shiftIsoDate(activeMonday, 7);
+                setWeekMondayOverride(next);
+                setSelectedDayOverride(next);
+              }}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              aria-label="Semaine suivante"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Cartes Objectif Semaine */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <CardDescription>Respect du plan semaine</CardDescription>
+              <Target className="h-4 w-4 text-primary" />
+            </div>
+            <CardTitle className="tabular-nums text-2xl">
+              {weekSummary.completionPct}%{" "}
+              <span className="text-sm font-normal text-muted-foreground">
+                ({weekSummary.checkedItems}/{weekSummary.totalItems} cochés)
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Progress
+              value={weekSummary.completionPct}
+              indicatorClassName="bg-emerald-500"
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <CardDescription>Calories semaine (validées)</CardDescription>
+              <Flame className="h-4 w-4 text-orange-500" />
+            </div>
+            <CardTitle className="tabular-nums text-2xl">
+              {weekSummary.consumedCalories}{" "}
+              <span className="text-sm font-normal text-muted-foreground">
+                / {weekSummary.plannedCalories || goals.targetCalories * 7} kcal
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Progress
+              value={
+                weekSummary.plannedCalories > 0
+                  ? (weekSummary.consumedCalories / weekSummary.plannedCalories) * 100
+                  : 0
+              }
+              indicatorClassName="bg-orange-500"
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <CardDescription>Jours complétés à 100%</CardDescription>
+              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            </div>
+            <CardTitle className="tabular-nums text-2xl">
+              {weekSummary.completedDaysCount}{" "}
+              <span className="text-sm font-normal text-muted-foreground">
+                / 7 jours
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Progress
+              value={(weekSummary.completedDaysCount / 7) * 100}
+              indicatorClassName="bg-primary"
+            />
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Sélecteur 7 jours (Lun -> Dim) */}
+      <div className="grid grid-cols-7 gap-2">
+        {weekDays.map((day) => {
+          const itemsForDay = items.filter((i) => i.date === day.iso);
+          const checkedForDay = itemsForDay.filter((i) => i.checked).length;
+          const totalForDay = itemsForDay.length;
+          const pct =
+            totalForDay > 0
+              ? Math.round((checkedForDay / totalForDay) * 100)
+              : 0;
+          const isComplete = totalForDay > 0 && checkedForDay === totalForDay;
+          const isSelected = day.iso === selectedDate;
+          const isToday = day.iso === todayIso;
+
+          return (
+            <button
+              key={day.iso}
+              type="button"
+              onClick={() => setSelectedDayOverride(day.iso)}
+              className={cn(
+                "flex flex-col items-center gap-1 rounded-2xl border p-2.5 text-center transition-all",
+                isSelected
+                  ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                  : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
+              )}
+            >
+              <span
+                className={cn(
+                  "text-[11px] font-medium uppercase",
+                  isToday ? "text-primary" : "text-muted-foreground",
+                )}
+              >
+                {day.shortName}
+              </span>
+              <span className="tabular-nums text-base font-bold text-foreground">
+                {day.dayNumber}
+              </span>
+
+              {isComplete ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <span className="tabular-nums text-[10px] text-muted-foreground">
+                  {totalForDay > 0 ? `${checkedForDay}/${totalForDay}` : "—"}
+                </span>
+              )}
+
+              <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    isComplete ? "bg-emerald-500" : "bg-primary",
+                  )}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Barre d'actions du jour sélectionné */}
+      <Card>
+        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold capitalize">
+              {activeDayInfo?.fullLabel ?? "Chargement..."}
+            </h2>
+            <p className="tabular-nums text-xs text-muted-foreground">
+              Validé :{" "}
+              <strong className="text-foreground">
+                {dayConsumedTotals.calories} kcal
+              </strong>{" "}
+              / Prévu :{" "}
+              <strong className="text-foreground">
+                {dayPlannedTotals.calories} kcal
+              </strong>{" "}
+              (Objectif régime : {goals.targetCalories} kcal • P{" "}
+              {dayPlannedTotals.protein}g • G {dayPlannedTotals.carbs}g • L{" "}
+              {dayPlannedTotals.fat}g)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {dayItems.length === 0 ? (
+              <button
+                type="button"
+                disabled={!selectedDate}
+                onClick={() => {
+                  applyStarterTemplate([selectedDate]);
+                  notify("Journée modèle équilibrée ajoutée !");
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Remplir avec un modèle régime
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    copyDayToDates(
+                      selectedDate,
+                      weekDays.map((d) => d.iso),
+                    );
+                    notify("Plan de cette journée copié sur les 6 autres jours !");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copier sur toute la semaine
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearDayPlan(selectedDate);
+                    notify("Plan de la journée vidé.");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-500/10"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Vider
+                </button>
+              </>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Checklist des 4 repas du jour */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {MEAL_TYPES.map((meal) => {
+          const mealItems = dayItems.filter((i) => i.mealType === meal.id);
+          const mealPlanned = sumNutrition(
+            mealItems.map((i) => i.plannedNutrition),
+          );
+          const uncheckedCount = mealItems.filter((i) => !i.checked).length;
+
+          return (
+            <Card key={meal.id}>
+              <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+                <div>
+                  <CardTitle>{meal.label}</CardTitle>
+                  <CardDescription className="tabular-nums">
+                    {mealItems.length === 0
+                      ? "Rien de planifié pour ce repas"
+                      : `${mealPlanned.calories} kcal • P ${mealPlanned.protein}g • G ${mealPlanned.carbs}g • L ${mealPlanned.fat}g`}
+                  </CardDescription>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {uncheckedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => checkAllInMeal(selectedDate, meal.id)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400"
+                      title="Tout cocher comme mangé"
+                    >
+                      <CheckCheck className="h-3.5 w-3.5" />
+                      Tout cocher
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setModalMealType(meal.id)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Planifier
+                  </button>
+                </div>
+              </CardHeader>
+
+              <CardContent>
+                {mealItems.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">
+                    Clique sur <strong>+ Planifier</strong> pour préparer ce repas.
+                  </div>
+                ) : (
+                  <ul className="space-y-2">
+                    {mealItems.map((item) => (
+                      <li
+                        key={item.id}
+                        className={cn(
+                          "rounded-xl border p-2.5 transition-all",
+                          item.checked
+                            ? "border-emerald-500/30 bg-emerald-500/5"
+                            : "border-border bg-background hover:border-primary/40",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <button
+                            type="button"
+                            onClick={() => togglePlannedItem(item.id)}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <span
+                              className={cn(
+                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors",
+                                item.checked
+                                  ? "border-emerald-500 bg-emerald-500 text-white"
+                                  : "border-border bg-card text-transparent hover:border-primary",
+                              )}
+                            >
+                              <Check className="h-4 w-4" />
+                            </span>
+
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={cn(
+                                  "truncate text-sm font-medium",
+                                  item.checked
+                                    ? "text-muted-foreground line-through"
+                                    : "text-foreground",
+                                )}
+                              >
+                                {item.food.name}
+                              </p>
+                              <p className="truncate tabular-nums text-xs text-muted-foreground">
+                                {item.quantityGrams} {item.food.baseUnit} • P{" "}
+                                {item.plannedNutrition.protein}g • G{" "}
+                                {item.plannedNutrition.carbs}g • L{" "}
+                                {item.plannedNutrition.fat}g
+                              </p>
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                "tabular-nums text-sm font-semibold",
+                                item.checked
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-foreground",
+                              )}
+                            >
+                              {item.plannedNutrition.calories} kcal
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removePlannedItem(item.id)}
+                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                              aria-label={`Retirer ${item.food.name} du plan`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="pl-9">
+                          <FoodIntelBadge
+                            status={item.enrichmentStatus}
+                            intel={item.aiIntel}
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      {/* Modale d'ajout au plan */}
+      {modalMealType && selectedDate && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setModalMealType(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold">
+                  Planifier —{" "}
+                  {MEAL_TYPES.find((m) => m.id === modalMealType)?.label} (
+                  {activeDayInfo?.fullLabel})
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  L&apos;aliment sera ajouté à ta checklist. Il comptera dans ton Journal dès que tu le cocheras !
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMealType(null)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="Fermer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <FoodSearchPanel
+              compact
+              defaultDate={selectedDate}
+              defaultMealType={modalMealType}
+              customFoods={customFoods}
+              onAddFood={addPlannedFood}
+              onClose={() => setModalMealType(null)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
