@@ -198,7 +198,7 @@ export function ScannerView() {
     [lookupBarcode, stopCamera],
   );
 
-  // Caméra HD plein cadre + décodage jsQR (iPhone Safari/PWA + Android) + BarcodeDetector natif
+  // Caméra HD plein cadre + décodage jsQR (QR) + ZXing MultiFormatReader (codes-barres EAN-13/UPC sur iPhone) + BarcodeDetector natif
   useEffect(() => {
     if (!cameraActive) return;
 
@@ -207,8 +207,9 @@ export function ScannerView() {
 
     async function bootCameraAndLoop() {
       try {
-        const [{ default: jsQR }, stream] = await Promise.all([
+        const [{ default: jsQR }, zxing, stream] = await Promise.all([
           import("jsqr"),
+          import("@zxing/library"),
           navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: "environment" },
@@ -230,6 +231,20 @@ export function ScannerView() {
 
         video.srcObject = stream;
         await video.play();
+
+        const hints = new Map();
+        hints.set(zxing.DecodeHintType.POSSIBLE_FORMATS, [
+          zxing.BarcodeFormat.EAN_13,
+          zxing.BarcodeFormat.EAN_8,
+          zxing.BarcodeFormat.UPC_A,
+          zxing.BarcodeFormat.UPC_E,
+          zxing.BarcodeFormat.CODE_128,
+          zxing.BarcodeFormat.QR_CODE,
+        ]);
+        hints.set(zxing.DecodeHintType.TRY_HARDER, true);
+
+        const zxingReader = new zxing.MultiFormatReader();
+        zxingReader.setHints(hints);
 
         const BarcodeDetectorCtor = (
           window as unknown as {
@@ -262,9 +277,11 @@ export function ScannerView() {
           busy = true;
           void (async () => {
             try {
-              // Redimensionne à max 720px pour un décodage ultra rapide (<15ms) et net
-              const maxDim = 720;
-              const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
+              const maxDim = 960;
+              const scale = Math.min(
+                1,
+                maxDim / Math.max(v.videoWidth, v.videoHeight),
+              );
               const w = Math.max(1, Math.round(v.videoWidth * scale));
               const h = Math.max(1, Math.round(v.videoHeight * scale));
               if (canvas.width !== w) canvas.width = w;
@@ -274,7 +291,39 @@ export function ScannerView() {
               if (!ctx) return;
               ctx.drawImage(v, 0, 0, w, h);
 
-              // 1. Décodage QR Code plein cadre via jsQR (100% compatible iPhone Safari & PWA)
+              // 1. Décodage natif ultra-rapide si supporté (Android Chrome / Desktop)
+              if (nativeDetector) {
+                try {
+                  const codes = await nativeDetector.detect(canvas);
+                  const first = codes.find((c) => c.rawValue)?.rawValue;
+                  if (first) {
+                    handleDecodedCode(first);
+                    return;
+                  }
+                } catch {
+                  // Continue sur ZXing + jsQR
+                }
+              }
+
+              // 2. Décodage codes-barres 1D (EAN-13, EAN-8, UPC, Code 128) via ZXing pure JS (marche sur iPhone Safari/PWA !)
+              try {
+                const source = new zxing.HTMLCanvasElementLuminanceSource(
+                  canvas,
+                );
+                const bitmap = new zxing.BinaryBitmap(
+                  new zxing.HybridBinarizer(source),
+                );
+                const res = zxingReader.decode(bitmap);
+                const text = res?.getText();
+                if (text) {
+                  handleDecodedCode(text);
+                  return;
+                }
+              } catch {
+                // NotFoundException normal quand aucun code-barres n'est dans le cadre
+              }
+
+              // 3. Décodage QR Code plein cadre via jsQR
               const imgData = ctx.getImageData(0, 0, w, h);
               const qr = jsQR(imgData.data, w, h, {
                 inversionAttempts: "attemptBoth",
@@ -283,23 +332,13 @@ export function ScannerView() {
                 handleDecodedCode(qr.data);
                 return;
               }
-
-              // 2. Décodage code-barres + QR natif si disponible (Android Chrome / Desktop)
-              if (nativeDetector) {
-                const codes = await nativeDetector.detect(canvas);
-                const first = codes.find((c) => c.rawValue)?.rawValue;
-                if (first) {
-                  handleDecodedCode(first);
-                  return;
-                }
-              }
             } catch {
               // Ignore frame errors
             } finally {
               busy = false;
             }
           })();
-        }, 160);
+        }, 180);
       } catch {
         if (!cancelled) {
           setCameraError(

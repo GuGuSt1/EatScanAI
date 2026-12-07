@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { readAccountItem, writeAccountItem } from "@/lib/account-storage";
 import {
@@ -332,6 +333,26 @@ export function RecipesView() {
       cancelled = true;
     };
   }, [dailySuggestions, generatedPhotos, todayIso]);
+
+  // Bloque totalement le scroll et les interactions derrière la popup Recette + touche Échap
+  useEffect(() => {
+    if (!detailRecipe) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousTouchAction = document.body.style.touchAction;
+    document.body.style.overflow = "hidden";
+    document.body.style.touchAction = "none";
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailRecipe(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.touchAction = previousTouchAction;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [detailRecipe]);
 
   // Quand on ouvre la popup détail d'une recette sans photo stockée, on la recherche & stocke automatiquement
   useEffect(() => {
@@ -1717,8 +1738,8 @@ export function RecipesView() {
         </div>
       )}
 
-      {/* Popup détail complet d'une recette */}
-      {detailRecipe && (() => {
+      {/* Popup détail complet d'une recette (portail body bloquant toute interaction arrière) */}
+      {detailRecipe && typeof document !== "undefined" && (() => {
         const badge = MEAL_BADGE_META[detailRecipe.mealType];
         const photoSrc =
           generatedPhotos[detailRecipe.id] ?? detailRecipe.imageUrl;
@@ -1727,13 +1748,19 @@ export function RecipesView() {
           detailRecipe.name.trim().toLowerCase(),
         );
 
-        return (
+        return createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-            onClick={() => setDetailRecipe(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={detailRecipe.name}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs overscroll-contain touch-none"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDetailRecipe(null);
+            }}
           >
             <div
-              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl"
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto overscroll-contain touch-auto rounded-2xl border border-border bg-card shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Photo en-tête */}
@@ -1938,7 +1965,8 @@ export function RecipesView() {
                 </div>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body,
         );
       })()}
     </div>
