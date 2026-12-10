@@ -180,12 +180,12 @@ export function DailyDiaryView() {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-xl border border-border bg-card p-1">
+          <div className="inline-flex items-center rounded-2xl border border-border/80 bg-card p-1 shadow-2xs">
             <button
               type="button"
               disabled={!selectedDate}
               onClick={() => setDateOverride(shiftIsoDate(selectedDate, -1))}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              className="rounded-xl p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
               aria-label="Jour précédent"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -193,16 +193,16 @@ export function DailyDiaryView() {
             <button
               type="button"
               onClick={() => setDateOverride(null)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-foreground hover:text-primary"
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:text-primary"
             >
-              <Calendar className="h-3.5 w-3.5" />
+              <Calendar className="h-3.5 w-3.5 text-primary" />
               {selectedDate === todayIso ? "Aujourd'hui" : "Revenir"}
             </button>
             <button
               type="button"
               disabled={!selectedDate}
               onClick={() => setDateOverride(shiftIsoDate(selectedDate, 1))}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              className="rounded-xl p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
               aria-label="Jour suivant"
             >
               <ChevronRight className="h-4 w-4" />
@@ -212,7 +212,7 @@ export function DailyDiaryView() {
           <button
             type="button"
             onClick={() => setSuggestOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/20"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2 text-sm font-semibold text-primary transition-all hover:bg-primary/18"
             title="L'IA te propose quoi manger selon tes macros restantes"
           >
             <Sparkles className="h-4 w-4 shrink-0" />
@@ -222,7 +222,7 @@ export function DailyDiaryView() {
           <button
             type="button"
             onClick={() => setModalMealType(suggestedMeal.mealType)}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs hover:opacity-90"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:brightness-105"
           >
             <Plus className="h-4 w-4 shrink-0" />
             {suggestedMeal.buttonLabel}
@@ -233,7 +233,7 @@ export function DailyDiaryView() {
       {/* Cartes synthèse : Calories, Protéines, Glucides, Lipides & Hydratation */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* CARTE CALORIES */}
-        <Card>
+        <Card className="hover:border-primary/25 hover:shadow-md">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
               <CardDescription>Calories</CardDescription>
@@ -316,7 +316,7 @@ export function DailyDiaryView() {
         </Card>
 
         {/* CARTE PROTÉINES */}
-        <Card>
+        <Card className="hover:border-primary/25 hover:shadow-md">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
               <CardDescription>Protéines</CardDescription>
@@ -385,7 +385,7 @@ export function DailyDiaryView() {
         </Card>
 
         {/* CARTE GLUCIDES & LIPIDES */}
-        <Card>
+        <Card className="hover:border-primary/25 hover:shadow-md">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
               <CardDescription>Glucides &amp; Lipides</CardDescription>
@@ -491,7 +491,7 @@ export function DailyDiaryView() {
         </Card>
 
         {/* CARTE HYDRATATION */}
-        <Card>
+        <Card className="hover:border-primary/25 hover:shadow-md">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
               <CardDescription>Hydratation</CardDescription>

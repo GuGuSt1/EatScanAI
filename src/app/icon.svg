@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="55%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+    <linearGradient id="shine" x1="96" y1="64" x2="384" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="leaf" x1="176" y1="144" x2="352" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#D1FAE5" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="url(#bg)" />
+  <rect x="6" y="6" width="500" height="500" rx="122" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="12" />
+  <path d="M128 12H384C448 12 500 64 500 128V192C384 152 192 176 12 272V128C12 64 64 12 128 12Z" fill="url(#shine)" />
+  <path
+    d="M112 184V144C112 126.327 126.327 112 144 112H184M328 112H368C385.673 112 400 126.327 400 144V184M400 328V368C400 385.673 385.673 400 368 400H328M184 400H144C126.327 400 112 385.673 112 368V328"
+    stroke="#FFFFFF"
+    stroke-width="26"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-opacity="0.92"
+  />
+  <path
+    d="M340 172C260 172 192 216 180 289.6C176.8 309.6 190.4 330.4 209.6 336C281.6 354.4 340 289.6 340 172Z"
+    fill="url(#leaf)"
+  />
+  <path
+    d="M172 348C204 305.6 249.6 267.2 300 238.4"
+    stroke="#047857"
+    stroke-width="20"
+    stroke-linecap="round"
+  />
+  <line
+    x1="128"
+    y1="260"
+    x2="384"
+    y2="260"
+    stroke="#A7F3D0"
+    stroke-width="16"
+    stroke-linecap="round"
+    stroke-opacity="0.85"
+  />
+  <circle cx="372" cy="148" r="18" fill="#ECFDF5" />
+</svg>

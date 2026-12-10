@@ -15,8 +15,8 @@ import {
   ScanLine,
   Search,
   Settings,
-  Sparkles,
 } from "lucide-react";
+import { EatScanLogo, EatScanMark } from "@/components/branding/eatscan-logo";
 import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
 import { NotificationCenter } from "@/components/notifications/notification-center";
 import { ProgramCoachChat } from "@/components/ai/program-coach-chat";
@@ -53,7 +53,7 @@ export function AppShell({ children }: AppShellProps) {
   // Page Connexion / Inscription pleine largeur (sans sidebar ni barre mobile)
   if (pathname === "/login") {
     return (
-      <div className="min-h-screen bg-background px-4 py-6 sm:px-6">
+      <div className="min-h-screen px-4 py-6 sm:px-6">
         {children}
       </div>
     );
@@ -62,11 +62,9 @@ export function AppShell({ children }: AppShellProps) {
   // Pendant la vérification de session ou la redirection vers /login
   if (isPending || !user) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="flex min-h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3 text-muted-foreground">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-            <Sparkles className="h-5 w-5" />
-          </div>
+          <EatScanMark className="h-12 w-12 rounded-2xl shadow-md" />
           <Loader2 className="h-5 w-5 animate-spin text-primary" />
         </div>
       </div>
@@ -77,21 +75,11 @@ export function AppShell({ children }: AppShellProps) {
     <div className="flex min-h-screen flex-col md:flex-row">
       <OnboardingGate />
       {/* Sidebar Desktop (fixe pendant le scroll) */}
-      <aside className="hidden w-64 shrink-0 border-r border-border bg-card md:sticky md:top-0 md:flex md:h-screen md:flex-col md:overflow-y-auto">
-        <div className="flex h-16 items-center justify-between gap-2 border-b border-border px-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-base font-bold tracking-tight">
-                EatScanAI
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                Nutrition haute précision
-              </span>
-            </div>
-          </div>
+      <aside className="hidden w-64 shrink-0 border-r border-border/80 bg-card/85 backdrop-blur-xl md:sticky md:top-0 md:flex md:h-screen md:flex-col md:overflow-y-auto">
+        <div className="flex h-16 items-center justify-between gap-2 border-b border-border/70 px-4">
+          <Link href="/" className="transition-opacity hover:opacity-90">
+            <EatScanLogo showSubtitle />
+          </Link>
           <NotificationCenter />
         </div>
 
@@ -104,10 +92,10 @@ export function AppShell({ children }: AppShellProps) {
                 key={href}
                 href={href}
                 className={cn(
-                  "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors",
+                  "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150",
                   active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    ? "bg-primary/12 font-semibold text-primary shadow-2xs ring-1 ring-primary/15"
+                    : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -117,12 +105,12 @@ export function AppShell({ children }: AppShellProps) {
           })}
         </nav>
 
-        <div className="border-t border-border p-4">
+        <div className="border-t border-border/70 p-4">
           {user ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2.5 text-xs shadow-2xs">
               <div className="min-w-0">
-                <p className="flex items-center gap-1 truncate font-semibold text-foreground">
-                  <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <p className="flex items-center gap-1.5 truncate font-semibold text-foreground">
+                  <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   {user.name || user.email}
                 </p>
                 <p className="truncate text-[11px] text-emerald-700 dark:text-emerald-400">
@@ -133,7 +121,7 @@ export function AppShell({ children }: AppShellProps) {
                 type="button"
                 onClick={() => void signOut()}
                 title="Se déconnecter"
-                className="rounded-lg p-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                className="rounded-xl p-1.5 text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -141,7 +129,7 @@ export function AppShell({ children }: AppShellProps) {
           ) : (
             <Link
               href="/login"
-              className="flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground shadow-xs hover:opacity-90"
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-105"
             >
               <LogIn className="h-3.5 w-3.5" />
               Connexion / Créer compte
@@ -151,13 +139,10 @@ export function AppShell({ children }: AppShellProps) {
       </aside>
 
       {/* En-tête Mobile (compatible encoche / Dynamic Island iPhone) */}
-      <header className="safe-top sticky top-0 z-20 border-b border-border bg-card/90 backdrop-blur-md md:hidden">
+      <header className="safe-top sticky top-0 z-20 border-b border-border/80 bg-card/85 backdrop-blur-xl md:hidden">
         <div className="flex h-14 items-center justify-between px-4">
-          <Link href="/" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <span className="font-bold tracking-tight">EatScanAI</span>
+          <Link href="/" className="transition-opacity hover:opacity-90">
+            <EatScanLogo compact />
           </Link>
           <div className="flex items-center gap-2">
             <NotificationCenter />
@@ -165,7 +150,7 @@ export function AppShell({ children }: AppShellProps) {
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
               >
                 <Cloud className="h-3 w-3" />
                 {user.name?.split(" ")[0] || "Compte"}
@@ -191,7 +176,7 @@ export function AppShell({ children }: AppShellProps) {
       </main>
 
       {/* Barre inférieure Mobile (compatible barre Home iPhone) */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur-md md:hidden">
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-border/80 bg-card/90 backdrop-blur-xl md:hidden">
         <div className="flex h-16 items-center justify-around px-2">
           {NAV_ITEMS.slice(0, 5).map(({ href, label, icon: Icon }) => {
             const active =
@@ -201,11 +186,20 @@ export function AppShell({ children }: AppShellProps) {
                 key={href}
                 href={href}
                 className={cn(
-                  "flex flex-col items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors",
-                  active ? "text-primary" : "text-muted-foreground",
+                  "flex flex-col items-center gap-0.5 rounded-xl px-2.5 py-1 text-[11px] font-medium transition-all",
+                  active
+                    ? "font-semibold text-primary"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="h-5 w-5" />
+                <span
+                  className={cn(
+                    "flex h-7 w-10 items-center justify-center rounded-full transition-colors",
+                    active ? "bg-primary/12" : "bg-transparent",
+                  )}
+                >
+                  <Icon className="h-[18px] w-[18px]" />
+                </span>
                 <span>{label}</span>
               </Link>
             );

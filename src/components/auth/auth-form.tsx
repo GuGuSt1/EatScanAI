@@ -10,9 +10,9 @@ import {
   Loader2,
   Lock,
   Mail,
-  Sparkles,
   User,
 } from "lucide-react";
+import { EatScanMark } from "@/components/branding/eatscan-logo";
 import {
   Card,
   CardContent,
@@ -194,13 +194,18 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
   return (
     <div className="mx-auto max-w-md space-y-6 py-6">
       <div className="text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-          <Sparkles className="h-6 w-6" />
-        </div>
-        <h1 className="mt-3 text-2xl font-bold tracking-tight">
-          {isSignupCreds
-            ? "Finalise ton compte EatScanAI"
-            : "Bienvenue sur EatScanAI"}
+        <EatScanMark className="mx-auto h-14 w-14 rounded-2xl shadow-md" />
+        <h1 className="mt-4 text-2xl font-extrabold tracking-tight">
+          {isSignupCreds ? (
+            "Finalise ton compte EatScanAI"
+          ) : (
+            <>
+              Bienvenue sur EatScan
+              <span className="bg-gradient-to-r from-emerald-600 to-teal-500 bg-clip-text text-transparent dark:from-emerald-400 dark:to-teal-300">
+                AI
+              </span>
+            </>
+          )}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {isSignupCreds
