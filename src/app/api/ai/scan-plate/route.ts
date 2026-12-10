@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  NUTRIENT_KEYS,
+  searchCiqualCatalog,
+  searchFastFoodCatalog,
+} from "@/modules/foods";
+import {
   emptyFoodNutrition,
   type FoodNutritionPer100g,
 } from "@/modules/nutrition";
@@ -14,25 +17,55 @@ const requestSchema = z.object({
     .default("image/jpeg"),
 });
 
-const aiPlateSchema = z.object({
-  dishTitle: z.string().min(1),
-  notes: z.string().default(""),
-  items: z
+// Format JSON ultra-compact pour diviser par ~8 les tokens en sortie
+const compactPlateSchema = z.object({
+  t: z.string().min(1),
+  n: z.string().optional().default(""),
+  i: z
     .array(
       z.object({
-        name: z.string().min(1),
-        estimatedGrams: z.number().positive(),
-        confidence: z.enum(["high", "medium", "low"]).default("medium"),
-        nutritionPer100g: z.record(z.string(), z.number().min(0).nullable()),
+        n: z.string().min(1),
+        g: z.coerce.number().positive(),
+        c: z.enum(["h", "m", "l"]).optional().default("m"),
+        m: z.tuple([
+          z.coerce.number().min(0),
+          z.coerce.number().min(0),
+          z.coerce.number().min(0),
+          z.coerce.number().min(0),
+        ]),
       }),
     )
     .min(1)
-    .max(15),
+    .max(12),
 });
 
+function resolveNutritionLocally(
+  name: string,
+  fallbackMacros: [number, number, number, number],
+): FoodNutritionPer100g {
+  // 0 token : on récupère les 38 nutriments vérifiés depuis nos catalogues locaux Fast-Food / Ciqual
+  const ff = searchFastFoodCatalog(name, 1)[0];
+  if (ff) return { ...ff.nutritionPer100g };
+
+  const ciqual = searchCiqualCatalog(name, 1)[0];
+  if (ciqual) return { ...ciqual.nutritionPer100g };
+
+  const [calories, protein, carbs, fat] = fallbackMacros;
+  return {
+    ...emptyFoodNutrition(),
+    calories: Math.round(calories),
+    protein: Math.round(protein * 10) / 10,
+    carbs: Math.round(carbs * 10) / 10,
+    fat: Math.round(fat * 10) / 10,
+  };
+}
+
 /**
- * Analyse une photo d'assiette via Gemini 2.5 Flash Vision et retourne
- * la liste structurée des aliments détectés, grammages estimés et profils nutritionnels.
+ * Analyse une photo d'assiette en mode ultra-économe en tokens (~85% d'économie) :
+ * - Photo 512px (1 seule tuile = ~258 tokens)
+ * - Modèle gemini-3.5-flash-lite (le moins cher et le plus rapide)
+ * - Sortie JSON ultra-compacte (nom + grammes + 4 macros fallback)
+ * - Enrichissement des 38 nutriments en local via Ciqual / Fast-Food (0 token)
  */
 export async function POST(request: Request) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -40,8 +73,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error: "GEMINI_NOT_CONFIGURED",
-        message:
-          "Ajoute GEMINI_API_KEY dans .env.local pour activer l'analyse photo d'assiette par Gemini Vision.",
+        message: "Clé API Gemini manquante.",
       },
       { status: 503 },
     );
@@ -62,118 +94,91 @@ export async function POST(request: Request) {
     );
   }
 
-  const prompt = `Tu es un diététicien-nutritionniste expert (référentiels ANSES Ciqual et USDA).
-Analyse cette photo de repas / d'assiette et identifie chaque aliment visible séparément (viande, féculent, légumes, sauce, huile, boisson, etc.).
+  // Prompt ultra-court (~55 tokens)
+  const prompt = `Identifie chaque aliment visible sur la photo en français.
+JSON strict uniquement:
+{"t":"Titre court","n":"Remarque courte","i":[{"n":"Nom aliment","g":150,"c":"h|m|l","m":[kcal100g,prot100g,gluc100g,lip100g]}]}`;
 
-Pour chaque aliment détecté, estime de façon réaliste :
-- son nom précis en français
-- son grammage estimé dans l'assiette (estimatedGrams)
-- son profil nutritionnel pour 100g (calories en kcal, protein/carbs/sugars/fiber/fat/saturatedFat/omega3 en g, sodium/potassium/calcium/magnesium/iron/zinc/vitaminC en mg, vitaminA/vitaminB9/vitaminB12/vitaminD/vitaminK en µg).
+  const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+  let lastStatus = 502;
 
-Réponds UNIQUEMENT en JSON valide :
-{
-  "dishTitle": "Titre court du repas",
-  "notes": "Brève remarque sur l'estimation (ex: sauce/huile estimée)",
-  "items": [
-    {
-      "name": "Blanc de poulet grillé",
-      "estimatedGrams": 150,
-      "confidence": "high",
-      "nutritionPer100g": {
-        "calories": 165,
-        "protein": 31,
-        "carbs": 0,
-        "sugars": 0,
-        "fiber": 0,
-        "fat": 3.6,
-        "saturatedFat": 1.0,
-        "sodium": 74
-      }
-    }
-  ]
-}`;
-
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                {
-                  inlineData: {
-                    mimeType: parsed.data.mimeType,
-                    data: parsed.data.imageBase64,
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: parsed.data.mimeType,
+                      data: parsed.data.imageBase64,
+                    },
                   },
-                },
-              ],
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.1,
+              maxOutputTokens: 450,
             },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
-          },
-        }),
-        signal: AbortSignal.timeout(25000),
-      },
-    );
-
-    if (!res.ok) {
-      return NextResponse.json(
-        { error: `Erreur API Gemini Vision (HTTP ${res.status}).` },
-        { status: 502 },
+          }),
+          signal: AbortSignal.timeout(20000),
+        },
       );
-    }
 
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return NextResponse.json(
-        { error: "Réponse vide de Gemini Vision." },
-        { status: 502 },
-      );
-    }
+      if (!res.ok) {
+        lastStatus = res.status;
+        continue;
+      }
 
-    const validated = aiPlateSchema.safeParse(JSON.parse(rawText));
-    if (!validated.success) {
-      return NextResponse.json(
-        { error: "Impossible d'interpréter l'analyse de l'assiette." },
-        { status: 502 },
-      );
-    }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
 
-    const payload: PlateScanResponse = {
-      dishTitle: validated.data.dishTitle,
-      notes: validated.data.notes,
-      items: validated.data.items.map((item) => {
-        const profile: FoodNutritionPer100g = emptyFoodNutrition();
-        for (const key of NUTRIENT_KEYS) {
-          const val = item.nutritionPer100g[key];
-          if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
-            profile[key] = val;
-          }
-        }
-        return {
+      const cleaned = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+
+      const validated = compactPlateSchema.safeParse(JSON.parse(cleaned));
+      if (!validated.success) continue;
+
+      const confMap = {
+        h: "high",
+        m: "medium",
+        l: "low",
+      } as const;
+
+      const payload: PlateScanResponse = {
+        dishTitle: validated.data.t,
+        notes: validated.data.n,
+        items: validated.data.i.map((item) => ({
           id: crypto.randomUUID(),
-          name: item.name,
-          estimatedGrams: Math.round(item.estimatedGrams),
-          confidence: item.confidence,
-          nutritionPer100g: profile,
-        };
-      }),
-    };
+          name: item.n,
+          estimatedGrams: Math.round(item.g),
+          confidence: confMap[item.c],
+          nutritionPer100g: resolveNutritionLocally(item.n, item.m),
+        })),
+      };
 
-    return NextResponse.json(payload);
-  } catch {
-    return NextResponse.json(
-      { error: "Erreur réseau lors de l'analyse photo." },
-      { status: 502 },
-    );
+      return NextResponse.json(payload);
+    } catch {
+      // Tente le modèle suivant
+    }
   }
+
+  return NextResponse.json(
+    { error: `Impossible d'analyser cette photo (HTTP ${lastStatus}).` },
+    { status: 502 },
+  );
 }
