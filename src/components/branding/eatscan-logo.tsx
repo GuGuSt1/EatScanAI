@@ -6,14 +6,14 @@ interface EatScanMarkProps {
 }
 
 /**
- * Emblème vectoriel EatScanAI : viseur de scan minimaliste encadrant une feuille/assiette
- * lumineuse sur fond dégradé émeraude-sauge.
+ * Emblème vectoriel EatScanAI : viseur de scan géométrique encadrant une assiette
+ * minimaliste et son anneau de 3 macros (protéines, glucides, lipides).
  */
 export function EatScanMark({ className }: EatScanMarkProps) {
   const uid = useId().replace(/:/g, "");
   const bgId = `eatscan-bg-${uid}`;
-  const shineId = `eatscan-shine-${uid}`;
-  const leafId = `eatscan-leaf-${uid}`;
+  const glowId = `eatscan-glow-${uid}`;
+  const beamId = `eatscan-beam-${uid}`;
 
   return (
     <svg
@@ -25,59 +25,99 @@ export function EatScanMark({ className }: EatScanMarkProps) {
     >
       <defs>
         <linearGradient id={bgId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#10B981" />
-          <stop offset="55%" stopColor="#059669" />
-          <stop offset="100%" stopColor="#047857" />
+          <stop offset="0%" stopColor="#065F46" />
+          <stop offset="55%" stopColor="#042F2E" />
+          <stop offset="100%" stopColor="#0F172A" />
         </linearGradient>
-        <linearGradient id={shineId} x1="12" y1="8" x2="48" y2="44" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.28" />
-          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-        </linearGradient>
-        <linearGradient id={leafId} x1="22" y1="18" x2="44" y2="45" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="100%" stopColor="#D1FAE5" />
+        <radialGradient id={glowId} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(22 18) rotate(52) scale(38)">
+          <stop offset="0%" stopColor="#10B981" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={beamId} x1="15" y1="32" x2="49" y2="32" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#A7F3D0" stopOpacity="0" />
+          <stop offset="50%" stopColor="#ECFDF5" stopOpacity="0.95" />
+          <stop offset="100%" stopColor="#A7F3D0" stopOpacity="0" />
         </linearGradient>
       </defs>
 
-      {/* Squircle de fond */}
+      {/* Squircle de fond sombre émeraude */}
       <rect width="64" height="64" rx="16" fill={`url(#${bgId})`} />
-      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="1.5" />
-      <path d="M16 1.5H48C56 1.5 62.5 8 62.5 16V24C48 19 24 22 1.5 34V16C1.5 8 8 1.5 16 1.5Z" fill={`url(#${shineId})`} />
+      <rect width="64" height="64" rx="16" fill={`url(#${glowId})`} />
+      <rect
+        x="0.75"
+        y="0.75"
+        width="62.5"
+        height="62.5"
+        rx="15.25"
+        stroke="#FFFFFF"
+        strokeOpacity="0.14"
+        strokeWidth="1.5"
+      />
 
       {/* Coins du viseur de scan */}
       <path
-        d="M14 23V18C14 15.7909 15.7909 14 18 14H23M41 14H46C48.2091 14 50 15.7909 50 18V23M50 41V46C50 48.2091 48.2091 50 46 50H41M23 50H18C15.7909 50 14 48.2091 14 46V41"
+        d="M13 22V17C13 14.7909 14.7909 13 17 13H22M42 13H47C49.2091 13 51 14.7909 51 17V22M51 42V47C51 49.2091 49.2091 51 47 51H42M22 51H17C14.7909 51 13 49.2091 13 47V42"
         stroke="#FFFFFF"
-        strokeWidth="3.2"
+        strokeWidth="3"
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeOpacity="0.92"
+        strokeOpacity="0.9"
       />
 
-      {/* Feuille nutrition stylisée au centre */}
-      <path
-        d="M42.5 21.5C32.5 21.5 24 27 22.5 36.2C22.1 38.7 23.8 41.3 26.2 42C35.2 44.3 42.5 36.2 42.5 21.5Z"
-        fill={`url(#${leafId})`}
+      {/* Assiette intérieure subtile */}
+      <circle
+        cx="32"
+        cy="32"
+        r="6.2"
+        fill="#FFFFFF"
+        fillOpacity="0.08"
+        stroke="#FFFFFF"
+        strokeOpacity="0.22"
+        strokeWidth="1.1"
       />
-      <path
-        d="M21.5 43.5C25.5 38.2 31.2 33.4 37.5 29.8"
-        stroke="#047857"
-        strokeWidth="2.4"
+
+      {/* Anneau 3 macros : Protéines (émeraude), Glucides (cyan), Lipides (ambre) */}
+      <circle
+        cx="32"
+        cy="32"
+        r="11.5"
+        stroke="#34D399"
+        strokeWidth="3.6"
         strokeLinecap="round"
+        strokeDasharray="27.3 72.26"
+        transform="rotate(-130 32 32)"
+      />
+      <circle
+        cx="32"
+        cy="32"
+        r="11.5"
+        stroke="#38BDF8"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeDasharray="17.26 72.26"
+        transform="rotate(34 32 32)"
+      />
+      <circle
+        cx="32"
+        cy="32"
+        r="11.5"
+        stroke="#FBBF24"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeDasharray="10.84 72.26"
+        transform="rotate(148 32 32)"
       />
 
-      {/* Ligne laser de scan subtile + étincelle IA */}
+      {/* Faisceau de scan horizontal lumineux */}
       <line
-        x1="16"
-        y1="32.5"
-        x2="48"
-        y2="32.5"
-        stroke="#A7F3D0"
-        strokeWidth="2"
+        x1="15"
+        y1="32"
+        x2="49"
+        y2="32"
+        stroke={`url(#${beamId})`}
+        strokeWidth="1.8"
         strokeLinecap="round"
-        strokeOpacity="0.85"
       />
-      <circle cx="46.5" cy="18.5" r="2.2" fill="#ECFDF5" />
     </svg>
   );
 }
