@@ -15,6 +15,7 @@ export interface SavedRecipe {
   id: string;
   name: string;
   description?: string;
+  imageUrl?: string | null;
   servings: number;
   /** Poids final après cuisson (optionnel, sinon égal au poids total des ingrédients) */
   cookedWeightGrams?: number | null;
@@ -31,6 +32,7 @@ export interface SaveRecipeInput {
   id?: string;
   name: string;
   description?: string;
+  imageUrl?: string | null;
   servings: number;
   cookedWeightGrams?: number | null;
   ingredients: RecipeIngredient[];
@@ -60,6 +62,7 @@ export function buildSavedRecipe(
     id: input.id ?? crypto.randomUUID(),
     name: input.name.trim(),
     description: input.description?.trim() || undefined,
+    imageUrl: input.imageUrl ?? null,
     servings,
     cookedWeightGrams: cookedWeight,
     ingredients: input.ingredients,
@@ -94,7 +97,7 @@ export function recipeToFoodItem(recipe: SavedRecipe): FoodItem {
     baseUnit: "g",
     defaultServingGrams: servingGrams,
     defaultServingLabel: `1 portion (${servingGrams} g)`,
-    imageUrl: null,
+    imageUrl: recipe.imageUrl ?? null,
     nutriScore: null,
     nutritionPer100g,
   };

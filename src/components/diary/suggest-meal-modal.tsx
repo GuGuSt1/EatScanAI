@@ -122,6 +122,7 @@ export function SuggestMealModal({
       id: recipe.id,
       name: recipe.name,
       description: recipe.description,
+      imageUrl: recipe.imageUrl,
       servings: 1,
       ingredients: recipe.ingredients.map((ing, idx) => ({
         id: `${recipe.id}-${idx}`,
@@ -241,16 +242,26 @@ export function SuggestMealModal({
                   className="rounded-2xl border border-border bg-background p-4 transition-colors hover:border-primary/40"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <UtensilsCrossed className="h-4 w-4 shrink-0 text-primary" />
-                        <h3 className="truncate text-sm font-bold text-foreground">
-                          {recipe.name}
-                        </h3>
+                    <div className="flex min-w-0 items-start gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={recipe.imageUrl}
+                        alt={recipe.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-14 w-20 shrink-0 rounded-xl bg-muted object-cover"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 text-primary" />
+                          <h3 className="truncate text-sm font-bold text-foreground">
+                            {recipe.name}
+                          </h3>
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {s.reason}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {s.reason}
-                      </p>
                     </div>
                     <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary tabular-nums">
                       ×{s.scaleFactor.toFixed(2).replace(/\.00$/, "")}

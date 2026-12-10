@@ -9,11 +9,13 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   CalendarClock,
+  Camera,
   CheckCircle2,
   ChefHat,
   Clock,
   Globe,
   Heart,
+  ImagePlus,
   Loader2,
   Pencil,
   Plus,
@@ -46,15 +48,18 @@ import {
   sumNutrition,
 } from "@/modules/nutrition";
 import {
+  DEFAULT_MEAL_PHOTOS,
   RECIPES_CATALOG,
   getDailySuggestedRecipes,
   recipeToFoodItem,
+  resolveFallbackRecipePhoto,
   searchCatalogRecipes,
   useRecipes,
   type CatalogRecipe,
   type RecipeIngredient,
   type SavedRecipe,
 } from "@/modules/recipes";
+import { compressRecipePhoto } from "@/modules/recipes/photo-client";
 import { cn } from "@/lib/utils";
 
 const MEAL_FILTER_OPTIONS: Array<{ id: MealType | "all"; label: string }> = [
@@ -110,14 +115,7 @@ export function RecipesView() {
   // Recettes publiées par la communauté (chargées depuis PostgreSQL)
   const [communityRecipes, setCommunityRecipes] = useState<CatalogRecipe[]>([]);
 
-  // Photos dédiées aux plats du jour (générées 1 seule fois en base PostgreSQL par recette) & Favoris
-  const [generatedPhotos, setGeneratedPhotos] = useState<
-    Record<string, string>
-  >({});
-  const requestedPhotosRef = useRef<Set<string>>(new Set());
-  const [loadingPhotos, setLoadingPhotos] = useState<Record<string, boolean>>(
-    {},
-  );
+  // Favoris & photo optionnelle du créateur de plat
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
   // Recherche & filtres
@@ -138,6 +136,10 @@ export function RecipesView() {
   const [cookedWeight, setCookedWeight] = useState("");
   const [ingredients, setIngredients] = useState<RecipeIngredient[]>([]);
   const [ingredientPickerOpen, setIngredientPickerOpen] = useState(false);
+  const [recipePhotoUrl, setRecipePhotoUrl] = useState<string | null>(null);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Options de publication communautaire + vérification IA
   const [makePublic, setMakePublic] = useState(false);
@@ -251,89 +253,6 @@ export function RecipesView() {
     [todayIso, communityRecipes, userId],
   );
 
-  // Charge en 1 requête toutes les photos déjà stockées en base PostgreSQL
-  useEffect(() => {
-    let cancelled = false;
-    const allIds = Array.from(
-      new Set([
-        ...RECIPES_CATALOG.map((r) => r.id),
-        ...communityRecipes.map((r) => r.id),
-        ...recipes.map((r) => r.id),
-      ]),
-    );
-    if (allIds.length === 0) return;
-
-    async function preloadStoredPhotos() {
-      try {
-        const res = await fetch(
-          `/api/ai/meal-photo?ids=${encodeURIComponent(allIds.slice(0, 100).join(","))}`,
-        );
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { photos?: Record<string, string> };
-        if (!cancelled && data.photos) {
-          setGeneratedPhotos((prev) => ({ ...data.photos, ...prev }));
-        }
-      } catch {
-        // Ignore network errors
-      }
-    }
-
-    void preloadStoredPhotos();
-    return () => {
-      cancelled = true;
-    };
-  }, [communityRecipes, recipes]);
-
-  // Recherche & stocke 1 seule fois la photo exacte de chaque plat du jour (IA textuelle + Wikimedia -> PostgreSQL)
-  useEffect(() => {
-    if (!todayIso) return;
-    let cancelled = false;
-
-    const toFetch = dailySuggestions.filter(
-      (r) => !generatedPhotos[r.id] && !requestedPhotosRef.current.has(r.id),
-    );
-    if (toFetch.length === 0) return;
-
-    async function loadMissingPhotos() {
-      for (const recipe of toFetch) {
-        if (cancelled) return;
-        requestedPhotosRef.current.add(recipe.id);
-        setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: true }));
-        try {
-          const res = await fetch("/api/ai/meal-photo", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              recipeId: recipe.id,
-              recipeName: recipe.name,
-              ingredients: recipe.ingredients.map((i) => i.food.name),
-            }),
-          });
-          if (!res.ok || cancelled) continue;
-          const data = (await res.json()) as { imageUrl?: string };
-          if (!data.imageUrl || cancelled) continue;
-
-          setGeneratedPhotos((prev) => ({
-            ...prev,
-            [recipe.id]: data.imageUrl!,
-          }));
-        } catch {
-          // Garde la photo de secours si la recherche échoue
-        } finally {
-          if (!cancelled) {
-            setLoadingPhotos((prev) => ({ ...prev, [recipe.id]: false }));
-          }
-        }
-      }
-    }
-
-    void loadMissingPhotos();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [dailySuggestions, generatedPhotos, todayIso]);
-
   // Bloque totalement le scroll et les interactions derrière la popup Recette + touche Échap
   useEffect(() => {
     if (!detailRecipe) return;
@@ -353,47 +272,6 @@ export function RecipesView() {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [detailRecipe]);
-
-  // Quand on ouvre la popup détail d'une recette sans photo stockée, on la recherche & stocke automatiquement
-  useEffect(() => {
-    if (!detailRecipe) return;
-    const recipe = detailRecipe;
-    if (generatedPhotos[recipe.id] || requestedPhotosRef.current.has(recipe.id)) {
-      return;
-    }
-
-    let cancelled = false;
-    requestedPhotosRef.current.add(recipe.id);
-
-    async function fetchDetailPhoto() {
-      try {
-        const res = await fetch("/api/ai/meal-photo", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            recipeId: recipe.id,
-            recipeName: recipe.name,
-            ingredients: recipe.ingredients.map((i) => i.food.name),
-          }),
-        });
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { imageUrl?: string };
-        if (data.imageUrl && !cancelled) {
-          setGeneratedPhotos((prev) => ({
-            ...prev,
-            [recipe.id]: data.imageUrl!,
-          }));
-        }
-      } catch {
-        // Ignore
-      }
-    }
-
-    void fetchDetailPhoto();
-    return () => {
-      cancelled = true;
-    };
-  }, [detailRecipe, generatedPhotos]);
 
   const dailyMenuTotals = useMemo(
     () => sumNutrition(dailySuggestions.map((r) => r.totalNutrition)),
@@ -437,6 +315,8 @@ export function RecipesView() {
     setServings("1");
     setCookedWeight("");
     setIngredients([]);
+    setRecipePhotoUrl(null);
+    setPhotoError(null);
     setMakePublic(false);
     setPublicMealType("lunch");
     setPublicPrepMinutes("15");
@@ -454,9 +334,60 @@ export function RecipesView() {
       recipe.cookedWeightGrams ? String(recipe.cookedWeightGrams) : "",
     );
     setIngredients(recipe.ingredients);
+    setRecipePhotoUrl(recipe.imageUrl ?? null);
+    setPhotoError(null);
     setMakePublic(false);
     setPublishFeedback(null);
     setBuilderOpen(true);
+  }
+
+  async function handleSelectRecipePhoto(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setPhotoError(null);
+    setPhotoProcessing(true);
+    try {
+      const { dataUrl } = await compressRecipePhoto(file);
+      setRecipePhotoUrl(dataUrl);
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error
+          ? err.message
+          : "Impossible de préparer cette photo.",
+      );
+    } finally {
+      setPhotoProcessing(false);
+    }
+  }
+
+  async function persistPersonalPhoto(
+    recipeId: string,
+    photo: string | null,
+  ): Promise<string | null> {
+    if (!photo) return null;
+    if (!isLoggedIn || !photo.startsWith("data:image/")) {
+      return photo;
+    }
+
+    try {
+      const res = await fetch("/api/recipes/photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipeId,
+          photoDataUrl: photo,
+        }),
+      });
+      if (!res.ok) return photo;
+      const data = (await res.json()) as { imageUrl?: string };
+      return data.imageUrl ?? photo;
+    } catch {
+      return photo;
+    }
   }
 
   const savedRecipeNames = useMemo(
@@ -477,6 +408,7 @@ export function RecipesView() {
     saveRecipe({
       name: recipe.name,
       description: recipe.description,
+      imageUrl: recipe.imageUrl,
       servings: recipe.servings,
       ingredients: recipe.ingredients.map((ing) => ({
         ...ing,
@@ -530,6 +462,7 @@ export function RecipesView() {
     if (!name.trim() || ingredients.length === 0) return;
 
     setPublishFeedback(null);
+    const targetRecipeId = editingId ?? crypto.randomUUID();
 
     // Si l'utilisateur veut publier publiquement -> vérification IA obligatoire avant publication finale
     if (makePublic && isLoggedIn) {
@@ -554,6 +487,9 @@ export function RecipesView() {
             servings: parsedServings,
             cookedWeightGrams: validCooked ?? null,
             steps,
+            photoDataUrl: recipePhotoUrl?.startsWith("data:image/")
+              ? recipePhotoUrl
+              : undefined,
             ingredients,
           }),
         });
@@ -561,6 +497,8 @@ export function RecipesView() {
         const data = (await res.json()) as {
           approved?: boolean;
           review?: { score: number; reason: string };
+          photoUrl?: string | null;
+          photoStatus?: "ready" | "pending";
           error?: string;
         };
 
@@ -582,11 +520,16 @@ export function RecipesView() {
           return;
         }
 
+        const finalImageUrl =
+          data.photoUrl ??
+          (await persistPersonalPhoto(targetRecipeId, recipePhotoUrl));
+
         // Validé par l'IA et publié ! On l'enregistre aussi dans Mes plats
         const saved = saveRecipe({
-          id: editingId,
+          id: targetRecipeId,
           name,
           description,
+          imageUrl: finalImageUrl,
           servings: parsedServings,
           cookedWeightGrams: validCooked ?? null,
           ingredients,
@@ -594,7 +537,9 @@ export function RecipesView() {
         await loadCommunityRecipes();
         setBuilderOpen(false);
         notify(
-          `Recette "${saved.name}" validée par l'IA (${data.review?.score ?? 8}/10) et publiée dans la communauté !`,
+          data.photoStatus === "pending"
+            ? `Recette "${saved.name}" validée (${data.review?.score ?? 8}/10) ! Photo IA en file d'attente : publication publique sous 24h.`
+            : `Recette "${saved.name}" validée par l'IA (${data.review?.score ?? 8}/10) et publiée dans la communauté !`,
         );
         return;
       } catch {
@@ -608,37 +553,49 @@ export function RecipesView() {
       }
     }
 
+    const finalImageUrl = await persistPersonalPhoto(
+      targetRecipeId,
+      recipePhotoUrl,
+    );
+
     const saved = saveRecipe({
-      id: editingId,
+      id: targetRecipeId,
       name,
       description,
+      imageUrl: finalImageUrl,
       servings: parsedServings,
       cookedWeightGrams: validCooked ?? null,
       ingredients,
     });
 
-    // Lance automatiquement la recherche photo IA textuelle + stockage permanent pour le nouveau plat
-    void fetch("/api/ai/meal-photo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recipeId: saved.id,
-        recipeName: saved.name,
-        ingredients: saved.ingredients.map((i) => i.food.name),
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { imageUrl?: string } | null) => {
-        if (data?.imageUrl) {
-          setGeneratedPhotos((prev) => ({
-            ...prev,
-            [saved.id]: data.imageUrl!,
-          }));
-        }
+    if (!recipePhotoUrl && isLoggedIn) {
+      void fetch("/api/recipes/photo/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipeId: targetRecipeId,
+          name: saved.name,
+          ingredients: saved.ingredients.map((i) => i.food.name),
+        }),
       })
-      .catch(() => {
-        // Non bloquant
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((gen: { status?: string; imageUrl?: string } | null) => {
+          if (gen?.imageUrl) {
+            saveRecipe({
+              id: saved.id,
+              name: saved.name,
+              description: saved.description,
+              imageUrl: gen.imageUrl,
+              servings: saved.servings,
+              cookedWeightGrams: saved.cookedWeightGrams ?? null,
+              ingredients: saved.ingredients,
+            });
+          }
+        })
+        .catch(() => {
+          // Non bloquant
+        });
+    }
 
     setBuilderOpen(false);
     notify(
@@ -672,7 +629,6 @@ export function RecipesView() {
    */
   function renderDailyHeroCard(recipe: CatalogRecipe) {
     const cardKey = `daily:${recipe.id}`;
-    const photoSrc = generatedPhotos[recipe.id] ?? recipe.imageUrl;
     const isFav = favoriteIds.includes(recipe.id);
     const isSaved = savedRecipeNames.has(recipe.name.trim().toLowerCase());
     const badge = MEAL_BADGE_META[recipe.mealType];
@@ -686,16 +642,16 @@ export function RecipesView() {
         <div className="relative h-44 w-full overflow-hidden bg-muted">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={photoSrc}
+            src={recipe.imageUrl}
             alt={recipe.name}
+            onError={(e) => {
+              if (!e.currentTarget.dataset.fallback) {
+                e.currentTarget.dataset.fallback = "1";
+                e.currentTarget.src = DEFAULT_MEAL_PHOTOS[recipe.mealType];
+              }
+            }}
             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           />
-          {loadingPhotos[recipe.id] && !generatedPhotos[recipe.id] && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/45 text-xs font-medium text-white backdrop-blur-xs">
-              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-              Génération photo du plat...
-            </div>
-          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/10" />
 
           {/* Badges supérieurs */}
@@ -837,25 +793,46 @@ export function RecipesView() {
     const badge = MEAL_BADGE_META[recipe.mealType];
 
     return (
-      <Card key={cardKey} className="flex flex-col justify-between">
-        <CardHeader className="pb-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                {badge.label}
-              </span>
-              {recipe.isCommunity && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
-                  <Globe className="h-2.5 w-2.5" />
-                  par {recipe.authorName ?? "Communauté"}
+      <Card
+        key={cardKey}
+        className="group flex flex-col justify-between overflow-hidden transition-all hover:border-primary/40 hover:shadow-sm"
+      >
+        <div>
+          <div className="relative h-32 w-full overflow-hidden bg-muted">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={recipe.imageUrl}
+              alt={recipe.name}
+              loading="lazy"
+              decoding="async"
+              onError={(e) => {
+                if (!e.currentTarget.dataset.fallback) {
+                  e.currentTarget.dataset.fallback = "1";
+                  e.currentTarget.src = DEFAULT_MEAL_PHOTOS[recipe.mealType];
+                }
+              }}
+              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/15" />
+
+            <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold shadow-xs backdrop-blur-xs",
+                    badge.badgeClass,
+                  )}
+                >
+                  {badge.label}
                 </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Clock className="h-3 w-3" />
-                {recipe.prepMinutes} min
-              </span>
+                {recipe.isCommunity && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                    <Globe className="h-2.5 w-2.5" />
+                    par {recipe.authorName ?? "Communauté"}
+                  </span>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => toggleFavorite(recipe.id, recipe.name)}
@@ -864,25 +841,33 @@ export function RecipesView() {
                 }
                 title={isFav ? "Retirer des favoris" : "Ajouter aux favoris"}
                 className={cn(
-                  "rounded-lg p-1 transition-colors",
+                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full shadow-xs backdrop-blur-xs transition-transform hover:scale-105",
                   isFav
-                    ? "text-rose-500 hover:bg-rose-500/10"
-                    : "text-muted-foreground hover:bg-muted hover:text-rose-500",
+                    ? "bg-rose-500 text-white"
+                    : "bg-white/90 text-slate-700 hover:bg-white",
                 )}
               >
                 <Heart
-                  className={cn("h-3.5 w-3.5", isFav && "fill-current")}
+                  className={cn("h-3 w-3", isFav && "fill-current")}
                 />
               </button>
             </div>
+
+            <span className="absolute bottom-2 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+              <Clock className="h-2.5 w-2.5" />
+              {recipe.prepMinutes} min
+            </span>
           </div>
-          <CardTitle className="mt-1 text-sm leading-snug">
-            {recipe.name}
-          </CardTitle>
-          <CardDescription className="line-clamp-2 text-xs">
-            {recipe.description}
-          </CardDescription>
-        </CardHeader>
+
+          <CardHeader className="pb-2 pt-3.5">
+            <CardTitle className="text-sm leading-snug">
+              {recipe.name}
+            </CardTitle>
+            <CardDescription className="line-clamp-2 text-xs">
+              {recipe.description}
+            </CardDescription>
+          </CardHeader>
+        </div>
 
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2 text-xs tabular-nums">
@@ -1062,6 +1047,91 @@ export function RecipesView() {
                   placeholder="Ex: Cuisson poêle 10 min, sauce soja légère..."
                   className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
                 />
+              </div>
+
+              {/* Photo du plat (optionnel) */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-muted-foreground">
+                    Photo du plat (optionnel)
+                  </label>
+                  <span className="text-[11px] text-muted-foreground">
+                    Sinon une photo IA est générée automatiquement (sous 24h max en publication publique)
+                  </span>
+                </div>
+
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleSelectRecipePhoto}
+                  className="hidden"
+                />
+
+                {recipePhotoUrl ? (
+                  <div className="overflow-hidden rounded-xl border border-border bg-muted/30">
+                    <div className="relative h-40 w-full overflow-hidden bg-muted">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={recipePhotoUrl}
+                        alt={name || "Aperçu du plat"}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 px-3 py-2">
+                      <span className="text-[11px] text-muted-foreground">
+                        Photo compressée 16:9 prête
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={photoProcessing}
+                          onClick={() => photoInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          <Camera className="h-3 w-3" />
+                          Changer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecipePhotoUrl(null);
+                            setPhotoError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Retirer
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={photoProcessing}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background px-4 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 hover:text-foreground disabled:opacity-50"
+                  >
+                    {photoProcessing ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        Compression WebP en cours...
+                      </>
+                    ) : (
+                      <>
+                        <ImagePlus className="h-4 w-4 text-primary" />
+                        Ajouter une photo du plat
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {photoError && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400">
+                    {photoError}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2.5">
@@ -1300,7 +1370,10 @@ export function RecipesView() {
                 <button
                   type="submit"
                   disabled={
-                    publishing || !name.trim() || ingredients.length === 0
+                    publishing ||
+                    photoProcessing ||
+                    !name.trim() ||
+                    ingredients.length === 0
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
@@ -1473,44 +1546,69 @@ export function RecipesView() {
                     recipe.per100g,
                     portionGrams,
                   );
+                  const fallbackPhoto = resolveFallbackRecipePhoto({
+                    name: recipe.name,
+                    ingredients: recipe.ingredients.map((i) => i.food.name),
+                  });
+                  const myPhotoSrc = recipe.imageUrl || fallbackPhoto;
 
                   return (
                     <Card
                       key={recipe.id}
-                      className="flex flex-col justify-between"
+                      className="flex flex-col justify-between overflow-hidden"
                     >
-                      <CardHeader className="pb-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <CardTitle className="flex items-center gap-2 text-sm">
-                              <UtensilsCrossed className="h-4 w-4 shrink-0 text-primary" />
-                              <span className="truncate">{recipe.name}</span>
-                            </CardTitle>
-                            <CardDescription className="text-xs">
-                              {recipe.servings} portion(s) • 1 portion ={" "}
-                              {portionGrams} g
-                            </CardDescription>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditBuilder(recipe)}
-                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                              title="Modifier ce plat"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteRecipe(recipe.id)}
-                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
-                              title="Supprimer ce plat"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                      <div>
+                        <div className="relative h-28 w-full overflow-hidden bg-muted">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={myPhotoSrc}
+                            alt={recipe.name}
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              if (!e.currentTarget.dataset.fallback) {
+                                e.currentTarget.dataset.fallback = "1";
+                                e.currentTarget.src = fallbackPhoto;
+                              }
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
                         </div>
-                      </CardHeader>
+
+                        <CardHeader className="pb-2 pt-3.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <CardTitle className="flex items-center gap-2 text-sm">
+                                <UtensilsCrossed className="h-4 w-4 shrink-0 text-primary" />
+                                <span className="truncate">{recipe.name}</span>
+                              </CardTitle>
+                              <CardDescription className="text-xs">
+                                {recipe.servings} portion(s) • 1 portion ={" "}
+                                {portionGrams} g
+                              </CardDescription>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditBuilder(recipe)}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                title="Modifier ce plat"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteRecipe(recipe.id)}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                                title="Supprimer ce plat"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </CardHeader>
+                      </div>
 
                       <CardContent className="space-y-3">
                         <div className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2 text-xs tabular-nums">
@@ -1741,8 +1839,6 @@ export function RecipesView() {
       {/* Popup détail complet d'une recette (portail body bloquant toute interaction arrière) */}
       {detailRecipe && typeof document !== "undefined" && (() => {
         const badge = MEAL_BADGE_META[detailRecipe.mealType];
-        const photoSrc =
-          generatedPhotos[detailRecipe.id] ?? detailRecipe.imageUrl;
         const isFav = favoriteIds.includes(detailRecipe.id);
         const isSaved = savedRecipeNames.has(
           detailRecipe.name.trim().toLowerCase(),
@@ -1767,8 +1863,15 @@ export function RecipesView() {
               <div className="relative h-52 w-full overflow-hidden bg-muted sm:h-60">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={photoSrc}
+                  src={detailRecipe.imageUrl}
                   alt={detailRecipe.name}
+                  onError={(e) => {
+                    if (!e.currentTarget.dataset.fallback) {
+                      e.currentTarget.dataset.fallback = "1";
+                      e.currentTarget.src =
+                        DEFAULT_MEAL_PHOTOS[detailRecipe.mealType];
+                    }
+                  }}
                   className="h-full w-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/15" />

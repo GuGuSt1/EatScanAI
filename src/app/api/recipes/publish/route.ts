@@ -6,7 +6,8 @@ import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
 import { scaleNutrition } from "@/modules/nutrition";
 import { reviewRecipeForPublication } from "@/modules/recipes/ai-reviewer";
-import { findAndStoreRecipePhoto } from "@/modules/recipes/photo-finder";
+import { generateOrQueueRecipePhoto } from "@/modules/recipes/photo-generator";
+import { saveUploadedRecipePhoto } from "@/modules/recipes/photo-storage";
 import { buildSavedRecipe, type RecipeIngredient } from "@/modules/recipes/types";
 
 const publishSchema = z.object({
@@ -17,6 +18,7 @@ const publishSchema = z.object({
   servings: z.number().positive().max(20).default(1),
   cookedWeightGrams: z.number().positive().nullable().optional(),
   steps: z.array(z.string().trim().min(1)).max(12).default([]),
+  photoDataUrl: z.string().max(500_000).nullable().optional(),
   ingredients: z
     .array(
       z.object({
@@ -141,16 +143,41 @@ export async function POST(request: Request) {
       })
       .returning();
 
-    // Recherche & sauvegarde immédiate de la photo correspondante (IA textuelle + Wikimedia -> recipe_photos)
+    let photoUrl: string | null = null;
+    let photoStatus: "ready" | "pending" = "ready";
+
     if (inserted?.id) {
-      try {
-        await findAndStoreRecipePhoto({
-          recipeId: `community-${inserted.id}`,
-          recipeName: computed.name,
-          ingredients: typedIngredients.map((i) => i.food.name),
-        });
-      } catch {
-        // Non bloquant
+      const communityRecipeId = `community-${inserted.id}`;
+      let savedUserPhoto = false;
+
+      if (data.photoDataUrl) {
+        try {
+          savedUserPhoto = await saveUploadedRecipePhoto(
+            communityRecipeId,
+            data.photoDataUrl,
+          );
+          if (savedUserPhoto) {
+            photoUrl = `/api/recipes/photo/${encodeURIComponent(communityRecipeId)}`;
+            photoStatus = "ready";
+          }
+        } catch {
+          savedUserPhoto = false;
+        }
+      }
+
+      if (!savedUserPhoto) {
+        try {
+          const generated = await generateOrQueueRecipePhoto({
+            recipeId: communityRecipeId,
+            name: computed.name,
+            ingredients: typedIngredients.map((i) => i.food.name),
+            mealType: data.mealType,
+          });
+          photoUrl = generated.imageUrl;
+          photoStatus = generated.status;
+        } catch {
+          // Non bloquant
+        }
       }
     }
 
@@ -158,6 +185,8 @@ export async function POST(request: Request) {
       approved: true,
       review,
       recipeId: inserted?.id ?? null,
+      photoUrl,
+      photoStatus,
     });
   } catch {
     return NextResponse.json(

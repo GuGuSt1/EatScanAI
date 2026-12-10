@@ -7,6 +7,9 @@ const serverEnvSchema = z.object({
     .min(32, "BETTER_AUTH_SECRET doit contenir au moins 32 caractères"),
   BETTER_AUTH_URL: z.string().url().default("http://localhost:3000"),
   GEMINI_API_KEY: z.string().optional(),
+  CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
+  CLOUDFLARE_API_TOKEN: z.string().optional(),
+  CRON_SECRET: z.string().optional(),
   NODE_ENV: z
     .enum(["development", "test", "production"])
     .default("development"),
