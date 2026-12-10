@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   CIQUAL_CATALOG,
   FASTFOOD_CATALOG,
+  SUPERMARKET_CATALOG,
   mapOpenFoodFactsProduct,
   searchCiqualCatalog,
   searchFastFoodCatalog,
+  searchSupermarketCatalog,
 } from "@/modules/foods";
 import { scaleNutrition } from "@/modules/nutrition";
 
@@ -73,5 +75,41 @@ describe("Module Foods — Ciqual & Open Food Facts", () => {
     expect(searchFastFoodCatalog("kebab").length).toBeGreaterThan(0);
     expect(searchFastFoodCatalog("tacos").length).toBeGreaterThan(0);
     expect(searchFastFoodCatalog("whopper").length).toBeGreaterThan(0);
+    expect(searchFastFoodCatalog("giant").length).toBeGreaterThan(0);
+    expect(searchFastFoodCatalog("big tasty").length).toBeGreaterThan(0);
+    expect(searchFastFoodCatalog("pokawa").length).toBeGreaterThan(0);
+    expect(searchFastFoodCatalog("croque-monsieur").length).toBeGreaterThan(0);
+  });
+
+  it("couvre largement Ciqual, Fast-food et Supermarché France sans doublon d'ID", () => {
+    expect(CIQUAL_CATALOG.length).toBeGreaterThanOrEqual(100);
+    expect(FASTFOOD_CATALOG.length).toBeGreaterThanOrEqual(85);
+    expect(SUPERMARKET_CATALOG.length).toBeGreaterThanOrEqual(75);
+
+    const allFoods = [
+      ...CIQUAL_CATALOG,
+      ...FASTFOOD_CATALOG,
+      ...SUPERMARKET_CATALOG,
+    ];
+    const ids = new Set(allFoods.map((f) => f.id));
+    expect(ids.size).toBe(allFoods.length);
+
+    for (const food of allFoods) {
+      expect(food.defaultServingGrams).toBeGreaterThan(0);
+      expect(food.nutritionPer100g.calories).toBeGreaterThanOrEqual(0);
+      expect(food.nutritionPer100g.protein).toBeGreaterThanOrEqual(0);
+      expect(food.nutritionPer100g.carbs).toBeGreaterThanOrEqual(0);
+      expect(food.nutritionPer100g.fat).toBeGreaterThanOrEqual(0);
+    }
+
+    expect(searchCiqualCatalog("crevettes").length).toBeGreaterThan(0);
+    expect(searchCiqualCatalog("houmous").length).toBeGreaterThan(0);
+    expect(searchCiqualCatalog("comte").length).toBeGreaterThan(0);
+
+    expect(searchSupermarketCatalog("hipro").length).toBeGreaterThan(0);
+    expect(searchSupermarketCatalog("nutella").length).toBeGreaterThan(0);
+    expect(searchSupermarketCatalog("fleury michon").length).toBeGreaterThan(0);
+    expect(searchSupermarketCatalog("monster").length).toBeGreaterThan(0);
+    expect(searchSupermarketCatalog("kinder").length).toBeGreaterThan(0);
   });
 });

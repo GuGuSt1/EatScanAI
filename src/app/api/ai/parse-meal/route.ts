@@ -4,6 +4,7 @@ import {
   searchCiqualCatalog,
   searchFastFoodCatalog,
   searchOpenFoodFacts,
+  searchSupermarketCatalog,
   type FoodItem,
 } from "@/modules/foods";
 import { emptyFoodNutrition } from "@/modules/nutrition";
@@ -71,6 +72,16 @@ async function resolveExtractedFood(item: {
       food: ff,
       quantityGrams: Math.round(item.quantityGrams),
       matchedSource: ff.brand ?? "Fast-food",
+    };
+  }
+
+  const market = searchSupermarketCatalog(item.searchQuery, 1)[0];
+  if (market) {
+    return {
+      id: crypto.randomUUID(),
+      food: market,
+      quantityGrams: Math.round(item.quantityGrams),
+      matchedSource: market.brand ?? "Supermarché",
     };
   }
 
@@ -277,8 +288,9 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
 
     const query = cleanedName || chunk;
     const ff = searchFastFoodCatalog(query, 1)[0];
-    const ciqual = !ff ? searchCiqualCatalog(query, 1)[0] : undefined;
-    const match = ff ?? ciqual;
+    const market = !ff ? searchSupermarketCatalog(query, 1)[0] : undefined;
+    const ciqual = !ff && !market ? searchCiqualCatalog(query, 1)[0] : undefined;
+    const match = ff ?? market ?? ciqual;
 
     if (match) {
       let qty = match.defaultServingGrams;
@@ -297,7 +309,11 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
         id: crypto.randomUUID(),
         food: match,
         quantityGrams: Math.round(qty),
-        matchedSource: ff ? (ff.brand ?? "Fast-food") : "Ciqual",
+        matchedSource: ff
+          ? (ff.brand ?? "Fast-food")
+          : market
+            ? (market.brand ?? "Supermarché")
+            : "Ciqual",
       });
     }
   }

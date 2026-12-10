@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   searchCiqualCatalog,
   searchFastFoodCatalog,
+  searchSupermarketCatalog,
 } from "@/modules/foods";
 import {
   emptyFoodNutrition,
@@ -43,9 +44,12 @@ function resolveNutritionLocally(
   name: string,
   fallbackMacros: [number, number, number, number],
 ): FoodNutritionPer100g {
-  // 0 token : on récupère les 38 nutriments vérifiés depuis nos catalogues locaux Fast-Food / Ciqual
+  // 0 token : on récupère les 38 nutriments vérifiés depuis nos catalogues locaux Fast-Food / Supermarché / Ciqual
   const ff = searchFastFoodCatalog(name, 1)[0];
   if (ff) return { ...ff.nutritionPer100g };
+
+  const market = searchSupermarketCatalog(name, 1)[0];
+  if (market) return { ...market.nutritionPer100g };
 
   const ciqual = searchCiqualCatalog(name, 1)[0];
   if (ciqual) return { ...ciqual.nutritionPer100g };

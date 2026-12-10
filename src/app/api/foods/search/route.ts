@@ -3,6 +3,7 @@ import {
   searchCiqualCatalog,
   searchFastFoodCatalog,
   searchOpenFoodFacts,
+  searchSupermarketCatalog,
   type FoodSearchResponse,
 } from "@/modules/foods";
 
@@ -17,6 +18,8 @@ export async function GET(request: Request) {
 
   const includeCiqual = sourceFilter === "all" || sourceFilter === "ciqual";
   const includeFastfood = sourceFilter === "all" || sourceFilter === "fastfood";
+  const includeSupermarket =
+    sourceFilter === "all" || sourceFilter === "openfoodfacts";
   const includeOff =
     (sourceFilter === "all" || sourceFilter === "openfoodfacts") &&
     query.length >= 2;
@@ -24,6 +27,9 @@ export async function GET(request: Request) {
   const ciqualResults = includeCiqual ? searchCiqualCatalog(query, limit) : [];
   const fastfoodResults = includeFastfood
     ? searchFastFoodCatalog(query, limit)
+    : [];
+  const supermarketResults = includeSupermarket
+    ? searchSupermarketCatalog(query, limit)
     : [];
 
   let offResults: FoodSearchResponse["results"] = [];
@@ -37,11 +43,20 @@ export async function GET(request: Request) {
     }
   }
 
-  // Lorsque l'utilisateur ne filtre pas et ne tape rien, on mélange Ciqual + quelques classiques Fast-Food
+  // Lorsque l'utilisateur ne filtre pas et ne tape rien, on mélange Ciqual + Supermarché + Fast-Food
   const combined =
     query.length === 0 && sourceFilter === "all"
-      ? [...ciqualResults.slice(0, 12), ...fastfoodResults.slice(0, 8)]
-      : [...fastfoodResults, ...ciqualResults, ...offResults].slice(0, limit * 2);
+      ? [
+          ...ciqualResults.slice(0, 8),
+          ...supermarketResults.slice(0, 6),
+          ...fastfoodResults.slice(0, 6),
+        ]
+      : [
+          ...fastfoodResults,
+          ...supermarketResults,
+          ...ciqualResults,
+          ...offResults,
+        ].slice(0, limit * 2);
 
   const payload: FoodSearchResponse = {
     query,
@@ -49,7 +64,8 @@ export async function GET(request: Request) {
     sources: {
       ciqualCount: ciqualResults.length,
       fastfoodCount: fastfoodResults.length,
-      openFoodFactsCount: offResults.length,
+      supermarketCount: supermarketResults.length,
+      openFoodFactsCount: supermarketResults.length + offResults.length,
       openFoodFactsStatus: offStatus,
     },
   };

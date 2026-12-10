@@ -29,6 +29,7 @@ export interface FoodSearchResponse {
   sources: {
     ciqualCount: number;
     fastfoodCount: number;
+    supermarketCount?: number;
     openFoodFactsCount: number;
     openFoodFactsStatus: "ok" | "skipped" | "error";
   };
