@@ -12,7 +12,15 @@ import {
   runBasicRecipeSanityCheck,
   searchCatalogRecipes,
 } from "@/modules/recipes";
-import { parseRecipePhotoDataUrl } from "@/modules/recipes/photo-validation";
+import {
+  MAX_AI_RECIPE_PHOTO_BYTES,
+  detectImageMimeFromBuffer,
+  encodePendingPhotoJob,
+  isPendingJobExpired,
+  isReadyPhotoValue,
+  parsePendingPhotoJob,
+  parseRecipePhotoDataUrl,
+} from "@/modules/recipes/photo-validation";
 import { emptyNutritionTotals, scaleNutrition } from "@/modules/nutrition";
 
 describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", () => {
@@ -208,5 +216,60 @@ describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", ()
         `data:image/webp;base64,${makePayload(webpHeader, 360 * 1024).toString("base64")}`,
       ),
     ).toBeNull();
+
+    // Autorise jusqu'à 2 Mo pour les images générées par l'IA et détecte les magic bytes
+    const aiJpegBuf = makePayload(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 500 * 1024);
+    expect(detectImageMimeFromBuffer(aiJpegBuf)).toBe("image/jpeg");
+    const aiJpegUrl = `data:image/jpeg;base64,${aiJpegBuf.toString("base64")}`;
+    expect(parseRecipePhotoDataUrl(aiJpegUrl)).toBeNull();
+    expect(
+      parseRecipePhotoDataUrl(aiJpegUrl, MAX_AI_RECIPE_PHOTO_BYTES)?.mimeType,
+    ).toBe("image/jpeg");
+  });
+
+  it("sérialise et expire proprement les jobs de génération photo IA en file d'attente (24h)", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const encoded = encodePendingPhotoJob({
+      name: "Mon très long plat équilibré au poulet mariné, patate douce rôtie et légumes verts de saison",
+      ingredients: [
+        "Blanc de poulet grillé",
+        "Patate douce rôtie au four",
+        "Brocoli vapeur croquant",
+        "Avocat mûr",
+        "Huile d'olive vierge extra",
+        "Graines de sésame dorées",
+        "Poivre noir du moulin",
+      ],
+      mealType: "lunch",
+      attempts: 1,
+      queuedAt: "2026-12-10T03:00:00.000Z",
+      lastError: "CLOUDFLARE_NOT_CONFIGURED",
+    });
+
+    expect(encoded.startsWith("pending:")).toBe(true);
+    expect(encoded.length).toBeLessThanOrEqual(480);
+    expect(isReadyPhotoValue(encoded)).toBe(false);
+    expect(isReadyPhotoValue("data:image/webp;base64,abc")).toBe(true);
+
+    const parsed = parsePendingPhotoJob(encoded);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.attempts).toBe(1);
+    expect(parsed?.mealType).toBe("lunch");
+    expect(parsed?.ingredients.length).toBeLessThanOrEqual(6);
+    expect(isPendingJobExpired(parsed!, now)).toBe(false);
+
+    // Expiré après >= 5 tentatives ou > 48h
+    expect(
+      isPendingJobExpired({ ...parsed!, attempts: 5 }, now),
+    ).toBe(true);
+    expect(
+      isPendingJobExpired(
+        { ...parsed!, queuedAt: "2026-12-08T00:00:00.000Z" },
+        now,
+      ),
+    ).toBe(true);
+
+    expect(parsePendingPhotoJob("data:image/jpeg;base64,abc")).toBeNull();
+    expect(parsePendingPhotoJob("pending:not-json")).toBeNull();
   });
 });

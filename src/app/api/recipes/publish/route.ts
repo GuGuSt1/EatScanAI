@@ -6,6 +6,7 @@ import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
 import { scaleNutrition } from "@/modules/nutrition";
 import { reviewRecipeForPublication } from "@/modules/recipes/ai-reviewer";
+import { generateOrQueueRecipePhoto } from "@/modules/recipes/photo-generator";
 import { saveUploadedRecipePhoto } from "@/modules/recipes/photo-storage";
 import { buildSavedRecipe, type RecipeIngredient } from "@/modules/recipes/types";
 
@@ -143,17 +144,40 @@ export async function POST(request: Request) {
       .returning();
 
     let photoUrl: string | null = null;
-    if (inserted?.id && data.photoDataUrl) {
-      try {
-        const saved = await saveUploadedRecipePhoto(
-          `community-${inserted.id}`,
-          data.photoDataUrl,
-        );
-        if (saved) {
-          photoUrl = `/api/recipes/photo/${encodeURIComponent(`community-${inserted.id}`)}`;
+    let photoStatus: "ready" | "pending" = "ready";
+
+    if (inserted?.id) {
+      const communityRecipeId = `community-${inserted.id}`;
+      let savedUserPhoto = false;
+
+      if (data.photoDataUrl) {
+        try {
+          savedUserPhoto = await saveUploadedRecipePhoto(
+            communityRecipeId,
+            data.photoDataUrl,
+          );
+          if (savedUserPhoto) {
+            photoUrl = `/api/recipes/photo/${encodeURIComponent(communityRecipeId)}`;
+            photoStatus = "ready";
+          }
+        } catch {
+          savedUserPhoto = false;
         }
-      } catch {
-        // Non bloquant
+      }
+
+      if (!savedUserPhoto) {
+        try {
+          const generated = await generateOrQueueRecipePhoto({
+            recipeId: communityRecipeId,
+            name: computed.name,
+            ingredients: typedIngredients.map((i) => i.food.name),
+            mealType: data.mealType,
+          });
+          photoUrl = generated.imageUrl;
+          photoStatus = generated.status;
+        } catch {
+          // Non bloquant
+        }
       }
     }
 
@@ -162,6 +186,7 @@ export async function POST(request: Request) {
       review,
       recipeId: inserted?.id ?? null,
       photoUrl,
+      photoStatus,
     });
   } catch {
     return NextResponse.json(

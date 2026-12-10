@@ -498,6 +498,7 @@ export function RecipesView() {
           approved?: boolean;
           review?: { score: number; reason: string };
           photoUrl?: string | null;
+          photoStatus?: "ready" | "pending";
           error?: string;
         };
 
@@ -536,7 +537,9 @@ export function RecipesView() {
         await loadCommunityRecipes();
         setBuilderOpen(false);
         notify(
-          `Recette "${saved.name}" validée par l'IA (${data.review?.score ?? 8}/10) et publiée dans la communauté !`,
+          data.photoStatus === "pending"
+            ? `Recette "${saved.name}" validée (${data.review?.score ?? 8}/10) ! Photo IA en file d'attente : publication publique sous 24h.`
+            : `Recette "${saved.name}" validée par l'IA (${data.review?.score ?? 8}/10) et publiée dans la communauté !`,
         );
         return;
       } catch {
@@ -564,6 +567,35 @@ export function RecipesView() {
       cookedWeightGrams: validCooked ?? null,
       ingredients,
     });
+
+    if (!recipePhotoUrl && isLoggedIn) {
+      void fetch("/api/recipes/photo/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipeId: targetRecipeId,
+          name: saved.name,
+          ingredients: saved.ingredients.map((i) => i.food.name),
+        }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((gen: { status?: string; imageUrl?: string } | null) => {
+          if (gen?.imageUrl) {
+            saveRecipe({
+              id: saved.id,
+              name: saved.name,
+              description: saved.description,
+              imageUrl: gen.imageUrl,
+              servings: saved.servings,
+              cookedWeightGrams: saved.cookedWeightGrams ?? null,
+              ingredients: saved.ingredients,
+            });
+          }
+        })
+        .catch(() => {
+          // Non bloquant
+        });
+    }
 
     setBuilderOpen(false);
     notify(
@@ -1024,7 +1056,7 @@ export function RecipesView() {
                     Photo du plat (optionnel)
                   </label>
                   <span className="text-[11px] text-muted-foreground">
-                    Sinon une photo adaptée est choisie automatiquement
+                    Sinon une photo IA est générée automatiquement (sous 24h max en publication publique)
                   </span>
                 </div>
 
@@ -1514,12 +1546,11 @@ export function RecipesView() {
                     recipe.per100g,
                     portionGrams,
                   );
-                  const myPhotoSrc =
-                    recipe.imageUrl ||
-                    resolveFallbackRecipePhoto({
-                      name: recipe.name,
-                      ingredients: recipe.ingredients.map((i) => i.food.name),
-                    });
+                  const fallbackPhoto = resolveFallbackRecipePhoto({
+                    name: recipe.name,
+                    ingredients: recipe.ingredients.map((i) => i.food.name),
+                  });
+                  const myPhotoSrc = recipe.imageUrl || fallbackPhoto;
 
                   return (
                     <Card
@@ -1537,7 +1568,7 @@ export function RecipesView() {
                             onError={(e) => {
                               if (!e.currentTarget.dataset.fallback) {
                                 e.currentTarget.dataset.fallback = "1";
-                                e.currentTarget.src = DEFAULT_MEAL_PHOTOS.lunch;
+                                e.currentTarget.src = fallbackPhoto;
                               }
                             }}
                             className="h-full w-full object-cover"

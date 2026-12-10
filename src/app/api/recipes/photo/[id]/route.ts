@@ -17,7 +17,10 @@ export async function GET(
 
   const stored = await getStoredRecipePhoto(id);
   if (!stored) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", {
+      status: 404,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
 
   if ("redirectUrl" in stored) {
