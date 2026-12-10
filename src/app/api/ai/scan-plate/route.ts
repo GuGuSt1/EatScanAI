@@ -113,21 +113,23 @@ async function callGeminiVision(params: {
   return { ok: true, text };
 }
 
-async function callGroqVision(params: {
+async function callOpenAiCompatibleVision(params: {
+  endpoint: string;
   apiKey: string;
+  model: string;
   prompt: string;
   imageBase64: string;
   mimeType: string;
   maxTokens: number;
 }): Promise<{ ok: true; text: string } | { ok: false; status: number }> {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const res = await fetch(params.endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${params.apiKey}`,
     },
     body: JSON.stringify({
-      model: "meta-llama/llama-4-scout-17b-16e-instruct",
+      model: params.model,
       temperature: 0.1,
       max_tokens: params.maxTokens,
       response_format: { type: "json_object" },
@@ -164,19 +166,22 @@ async function callGroqVision(params: {
 /**
  * Analyse une photo d'assiette en mode ultra-économe en tokens :
  * - Cache SHA-256 (0 token si photo + indice déjà scannés)
- * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite) ou `hd` (768px, gemini-2.5-flash)
+ * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite / Grok Vision) ou `hd` (768px, gemini-2.5-flash / Grok)
  * - Sortie JSON ultra-compacte (~55 tokens prompt + indice court optionnel)
  * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
 export async function POST(request: Request) {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const groqKey = process.env.GROQ_API_KEY?.trim();
+  const xaiKey =
+    process.env.XAI_API_KEY?.trim() || process.env.GROK_API_KEY?.trim();
 
-  if (!geminiKey && !groqKey) {
+  if (!geminiKey && !groqKey && !xaiKey) {
     return NextResponse.json(
       {
         error: "AI_NOT_CONFIGURED",
-        message: "Clé API Gemini ou Groq manquante dans .env.local.",
+        message:
+          "Clé API Gemini, Groq ou xAI (Grok) manquante dans .env.local.",
       },
       { status: 503 },
     );
@@ -216,90 +221,102 @@ export async function POST(request: Request) {
   };
 
   const attempts: ProviderAttempt[] = [];
+  const groqAttempt = (key: string): ProviderAttempt => ({
+    label: "Groq Llama 4 Scout",
+    run: () =>
+      callOpenAiCompatibleVision({
+        endpoint: "https://api.groq.com/openai/v1/chat/completions",
+        apiKey: key,
+        model: "meta-llama/llama-4-scout-17b-16e-instruct",
+        prompt,
+        imageBase64,
+        mimeType,
+        maxTokens: maxOutputTokens,
+      }),
+  });
+  const grokAttempt = (key: string, model: string, label: string): ProviderAttempt => ({
+    label,
+    run: () =>
+      callOpenAiCompatibleVision({
+        endpoint: "https://api.x.ai/v1/chat/completions",
+        apiKey: key,
+        model,
+        prompt,
+        imageBase64,
+        mimeType,
+        maxTokens: maxOutputTokens,
+      }),
+  });
+
   if (mode === "eco") {
-    if (groqKey) {
+    if (groqKey) attempts.push(groqAttempt(groqKey));
+    if (geminiKey) {
       attempts.push({
-        label: "Groq Llama 4 Scout",
+        label: "Gemini 2.5 Flash-Lite",
         run: () =>
-          callGroqVision({
-            apiKey: groqKey,
+          callGeminiVision({
+            apiKey: geminiKey,
+            model: "gemini-2.5-flash-lite",
             prompt,
             imageBase64,
             mimeType,
-            maxTokens: maxOutputTokens,
+            maxOutputTokens,
           }),
       });
     }
+    if (xaiKey) {
+      attempts.push(grokAttempt(xaiKey, "grok-2-vision-1212", "Grok Vision (xAI)"));
+    }
     if (geminiKey) {
-      attempts.push(
-        {
-          label: "Gemini 2.5 Flash-Lite",
-          run: () =>
-            callGeminiVision({
-              apiKey: geminiKey,
-              model: "gemini-2.5-flash-lite",
-              prompt,
-              imageBase64,
-              mimeType,
-              maxOutputTokens,
-            }),
-        },
-        {
-          label: "Gemini 2.5 Flash",
-          run: () =>
-            callGeminiVision({
-              apiKey: geminiKey,
-              model: "gemini-2.5-flash",
-              prompt,
-              imageBase64,
-              mimeType,
-              maxOutputTokens,
-            }),
-        },
-      );
+      attempts.push({
+        label: "Gemini 2.5 Flash",
+        run: () =>
+          callGeminiVision({
+            apiKey: geminiKey,
+            model: "gemini-2.5-flash",
+            prompt,
+            imageBase64,
+            mimeType,
+            maxOutputTokens,
+          }),
+      });
     }
   } else {
     if (geminiKey) {
-      attempts.push(
-        {
-          label: "Gemini 2.5 Flash",
-          run: () =>
-            callGeminiVision({
-              apiKey: geminiKey,
-              model: "gemini-2.5-flash",
-              prompt,
-              imageBase64,
-              mimeType,
-              maxOutputTokens,
-            }),
-        },
-        {
-          label: "Gemini 2.5 Flash-Lite",
-          run: () =>
-            callGeminiVision({
-              apiKey: geminiKey,
-              model: "gemini-2.5-flash-lite",
-              prompt,
-              imageBase64,
-              mimeType,
-              maxOutputTokens,
-            }),
-        },
-      );
-    }
-    if (groqKey) {
       attempts.push({
-        label: "Groq Llama 4 Scout",
+        label: "Gemini 2.5 Flash",
         run: () =>
-          callGroqVision({
-            apiKey: groqKey,
+          callGeminiVision({
+            apiKey: geminiKey,
+            model: "gemini-2.5-flash",
             prompt,
             imageBase64,
             mimeType,
-            maxTokens: maxOutputTokens,
+            maxOutputTokens,
           }),
       });
     }
+    if (xaiKey) {
+      attempts.push(
+        grokAttempt(xaiKey, "grok-4", "Grok 4 Vision (xAI)"),
+        grokAttempt(xaiKey, "grok-2-vision-1212", "Grok 2 Vision (xAI)"),
+      );
+    }
+    if (geminiKey) {
+      attempts.push({
+        label: "Gemini 2.5 Flash-Lite",
+        run: () =>
+          callGeminiVision({
+            apiKey: geminiKey,
+            model: "gemini-2.5-flash-lite",
+            prompt,
+            imageBase64,
+            mimeType,
+            maxOutputTokens,
+          }),
+      });
+    }
+    if (groqKey) attempts.push(groqAttempt(groqKey));
   }
 
   let lastStatus = 502;
