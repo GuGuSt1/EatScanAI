@@ -166,22 +166,20 @@ async function callOpenAiCompatibleVision(params: {
 /**
  * Analyse une photo d'assiette en mode ultra-économe en tokens :
  * - Cache SHA-256 (0 token si photo + indice déjà scannés)
- * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite / Grok Vision) ou `hd` (768px, gemini-2.5-flash / Grok)
+ * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite) ou `hd` (768px, gemini-2.5-flash)
  * - Sortie JSON ultra-compacte (~55 tokens prompt + indice court optionnel)
  * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
 export async function POST(request: Request) {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const groqKey = process.env.GROQ_API_KEY?.trim();
-  const xaiKey =
-    process.env.XAI_API_KEY?.trim() || process.env.GROK_API_KEY?.trim();
 
-  if (!geminiKey && !groqKey && !xaiKey) {
+  if (!geminiKey && !groqKey) {
     return NextResponse.json(
       {
         error: "AI_NOT_CONFIGURED",
         message:
-          "Clé API Gemini, Groq ou xAI (Grok) manquante dans .env.local.",
+          "Clé API Gemini ou Groq manquante dans .env.local.",
       },
       { status: 503 },
     );
@@ -234,19 +232,6 @@ export async function POST(request: Request) {
         maxTokens: maxOutputTokens,
       }),
   });
-  const grokAttempt = (key: string, model: string, label: string): ProviderAttempt => ({
-    label,
-    run: () =>
-      callOpenAiCompatibleVision({
-        endpoint: "https://api.x.ai/v1/chat/completions",
-        apiKey: key,
-        model,
-        prompt,
-        imageBase64,
-        mimeType,
-        maxTokens: maxOutputTokens,
-      }),
-  });
 
   if (mode === "eco") {
     if (groqKey) attempts.push(groqAttempt(groqKey));
@@ -263,9 +248,6 @@ export async function POST(request: Request) {
             maxOutputTokens,
           }),
       });
-    }
-    if (xaiKey) {
-      attempts.push(grokAttempt(xaiKey, "grok-2-vision-1212", "Grok Vision (xAI)"));
     }
     if (geminiKey) {
       attempts.push({
@@ -295,12 +277,6 @@ export async function POST(request: Request) {
             maxOutputTokens,
           }),
       });
-    }
-    if (xaiKey) {
-      attempts.push(
-        grokAttempt(xaiKey, "grok-4", "Grok 4 Vision (xAI)"),
-        grokAttempt(xaiKey, "grok-2-vision-1212", "Grok 2 Vision (xAI)"),
-      );
     }
     if (geminiKey) {
       attempts.push({
