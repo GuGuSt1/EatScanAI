@@ -111,8 +111,12 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
         router.replace("/");
         router.refresh();
       } else {
+        const trimmed = email.trim();
+        const resolvedEmail = trimmed.includes("@")
+          ? trimmed
+          : `${trimmed.toLowerCase()}@eatscan.ai`;
         const res = await signIn.email({
-          email: email.trim(),
+          email: resolvedEmail,
           password,
         });
         if (res.error) {
@@ -338,16 +342,18 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Adresse email
+                {isSignupCreds ? "Adresse email" : "Email ou identifiant"}
               </label>
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <input
-                  type="email"
+                  type={isSignupCreds ? "email" : "text"}
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="toi@exemple.fr"
+                  placeholder={
+                    isSignupCreds ? "toi@exemple.fr" : "toi@exemple.fr ou admin"
+                  }
                   className="w-full rounded-xl border border-border bg-background py-2.5 pl-9 pr-3 text-sm outline-none focus:border-primary"
                 />
               </div>
