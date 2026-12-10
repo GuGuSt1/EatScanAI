@@ -1,5 +1,6 @@
 import type { MealType } from "@/modules/diary";
 import { CIQUAL_CATALOG } from "@/modules/foods";
+import { getCatalogRecipePhoto } from "./photo-matcher";
 import {
   buildSavedRecipe,
   type RecipeIngredient,
@@ -28,13 +29,6 @@ interface CatalogSeed {
   ingredients: Array<{ ciqualId: string; grams: number }>;
 }
 
-const DEFAULT_MEAL_IMAGES: Record<MealType, string> = {
-  breakfast: "/meals/breakfast.jpg",
-  lunch: "/meals/lunch.jpg",
-  dinner: "/meals/dinner.jpg",
-  snack: "/meals/snack.jpg",
-};
-
 function makeCatalogRecipe(seed: CatalogSeed): CatalogRecipe {
   const resolved: RecipeIngredient[] = [];
   for (const ing of seed.ingredients) {
@@ -62,7 +56,7 @@ function makeCatalogRecipe(seed: CatalogSeed): CatalogRecipe {
     prepMinutes: seed.prepMinutes,
     tags: seed.tags,
     steps: seed.steps,
-    imageUrl: DEFAULT_MEAL_IMAGES[seed.mealType],
+    imageUrl: getCatalogRecipePhoto(seed.id, seed.mealType),
   };
 }
 

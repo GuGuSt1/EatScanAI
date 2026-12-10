@@ -3,13 +3,8 @@ import { NextResponse } from "next/server";
 import { communityRecipes, getDb } from "@/db";
 import { isDatabaseConfigured } from "@/lib/env";
 import type { CatalogRecipe } from "@/modules/recipes/catalog";
-
-const DEFAULT_MEAL_IMAGES = {
-  breakfast: "/meals/breakfast.jpg",
-  lunch: "/meals/lunch.jpg",
-  dinner: "/meals/dinner.jpg",
-  snack: "/meals/snack.jpg",
-} as const;
+import { resolveFallbackRecipePhoto } from "@/modules/recipes/photo-matcher";
+import { getUploadedRecipePhotoIds } from "@/modules/recipes/photo-storage";
 
 /**
  * Retourne les recettes publiées et validées par l'IA de la communauté.
@@ -27,30 +22,45 @@ export async function GET() {
       .orderBy(desc(communityRecipes.createdAt))
       .limit(100);
 
-    const mapped: CatalogRecipe[] = rows.map((row) => ({
-      id: `community-${row.id}`,
-      name: row.name,
-      description: row.description ?? undefined,
-      mealType: row.mealType,
-      prepMinutes: row.prepMinutes,
-      servings: row.servings,
-      cookedWeightGrams: row.cookedWeightGrams,
-      ingredients: row.ingredients,
-      rawWeightGrams: row.rawWeightGrams,
-      effectiveWeightGrams: row.effectiveWeightGrams,
-      totalNutrition: row.totalNutrition,
-      per100g: row.per100g,
-      tags: row.tags.length > 0 ? row.tags : ["Communauté"],
-      steps:
-        row.steps.length > 0
-          ? row.steps
-          : ["Prépare les ingrédients selon les quantités indiquées et déguste."],
-      imageUrl: DEFAULT_MEAL_IMAGES[row.mealType],
-      authorName: row.authorName,
-      isCommunity: true,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.createdAt.toISOString(),
-    }));
+    const uploadedPhotoIds = await getUploadedRecipePhotoIds(
+      rows.map((row) => `community-${row.id}`),
+    );
+
+    const mapped: CatalogRecipe[] = rows.map((row) => {
+      const communityId = `community-${row.id}`;
+      const imageUrl = uploadedPhotoIds.has(communityId)
+        ? `/api/recipes/photo/${encodeURIComponent(communityId)}`
+        : resolveFallbackRecipePhoto({
+            name: row.name,
+            ingredients: row.ingredients.map((i) => i.food.name),
+            mealType: row.mealType,
+          });
+
+      return {
+        id: communityId,
+        name: row.name,
+        description: row.description ?? undefined,
+        mealType: row.mealType,
+        prepMinutes: row.prepMinutes,
+        servings: row.servings,
+        cookedWeightGrams: row.cookedWeightGrams,
+        ingredients: row.ingredients,
+        rawWeightGrams: row.rawWeightGrams,
+        effectiveWeightGrams: row.effectiveWeightGrams,
+        totalNutrition: row.totalNutrition,
+        per100g: row.per100g,
+        tags: row.tags.length > 0 ? row.tags : ["Communauté"],
+        steps:
+          row.steps.length > 0
+            ? row.steps
+            : ["Prépare les ingrédients selon les quantités indiquées et déguste."],
+        imageUrl,
+        authorName: row.authorName,
+        isCommunity: true,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.createdAt.toISOString(),
+      };
+    });
 
     return NextResponse.json({ recipes: mapped });
   } catch {
