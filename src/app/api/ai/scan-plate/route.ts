@@ -1,21 +1,23 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  searchCiqualCatalog,
-  searchFastFoodCatalog,
-  searchSupermarketCatalog,
-} from "@/modules/foods";
-import {
-  emptyFoodNutrition,
-  type FoodNutritionPer100g,
-} from "@/modules/nutrition";
-import type { PlateScanResponse } from "@/modules/scanner/types";
+  buildPlateCacheKey,
+  getCachedPlateScan,
+  resolvePlateFoodLocally,
+  setCachedPlateScan,
+} from "@/modules/scanner/plate-resolver";
+import type {
+  PlateScanMode,
+  PlateScanResponse,
+} from "@/modules/scanner/types";
 
 const requestSchema = z.object({
   imageBase64: z.string().min(100),
   mimeType: z
     .enum(["image/jpeg", "image/png", "image/webp"])
     .default("image/jpeg"),
+  mode: z.enum(["eco", "hd"]).default("eco"),
+  hint: z.string().trim().max(160).optional().default(""),
 });
 
 // Format JSON ultra-compact pour diviser par ~8 les tokens en sortie
@@ -40,44 +42,141 @@ const compactPlateSchema = z.object({
     .max(12),
 });
 
-function resolveNutritionLocally(
-  name: string,
-  fallbackMacros: [number, number, number, number],
-): FoodNutritionPer100g {
-  // 0 token : on récupère les 38 nutriments vérifiés depuis nos catalogues locaux Fast-Food / Supermarché / Ciqual
-  const ff = searchFastFoodCatalog(name, 1)[0];
-  if (ff) return { ...ff.nutritionPer100g };
+function buildVisionPrompt(hint: string, mode: PlateScanMode): string {
+  const hintLine = hint ? `\nIndice utilisateur: ${hint}` : "";
+  const detailInstruction =
+    mode === "hd"
+      ? "Sois très précis sur chaque ingrédient, les sauces/huiles et le grammage visuel."
+      : "Identifie chaque aliment visible et estime son poids en grammes.";
 
-  const market = searchSupermarketCatalog(name, 1)[0];
-  if (market) return { ...market.nutritionPer100g };
+  return `${detailInstruction}${hintLine}
+JSON strict uniquement:
+{"t":"Titre court","n":"Remarque courte","i":[{"n":"Nom aliment français","g":150,"c":"h|m|l","m":[kcal100g,prot100g,gluc100g,lip100g]}]}`;
+}
 
-  const ciqual = searchCiqualCatalog(name, 1)[0];
-  if (ciqual) return { ...ciqual.nutritionPer100g };
+function parseCompactPayload(rawText: string) {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```$/i, "")
+    .trim();
 
-  const [calories, protein, carbs, fat] = fallbackMacros;
-  return {
-    ...emptyFoodNutrition(),
-    calories: Math.round(calories),
-    protein: Math.round(protein * 10) / 10,
-    carbs: Math.round(carbs * 10) / 10,
-    fat: Math.round(fat * 10) / 10,
+  return compactPlateSchema.safeParse(JSON.parse(cleaned));
+}
+
+async function callGeminiVision(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  imageBase64: string;
+  mimeType: string;
+  maxOutputTokens: number;
+}): Promise<{ ok: true; text: string } | { ok: false; status: number }> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent?key=${encodeURIComponent(params.apiKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: params.prompt },
+              {
+                inlineData: {
+                  mimeType: params.mimeType,
+                  data: params.imageBase64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.1,
+          maxOutputTokens: params.maxOutputTokens,
+        },
+      }),
+      signal: AbortSignal.timeout(20000),
+    },
+  );
+
+  if (!res.ok) {
+    return { ok: false, status: res.status };
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
+  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) return { ok: false, status: 502 };
+  return { ok: true, text };
+}
+
+async function callGroqVision(params: {
+  apiKey: string;
+  prompt: string;
+  imageBase64: string;
+  mimeType: string;
+  maxTokens: number;
+}): Promise<{ ok: true; text: string } | { ok: false; status: number }> {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${params.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "meta-llama/llama-4-scout-17b-16e-instruct",
+      temperature: 0.1,
+      max_tokens: params.maxTokens,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: params.prompt },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:${params.mimeType};base64,${params.imageBase64}`,
+              },
+            },
+          ],
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+
+  if (!res.ok) {
+    return { ok: false, status: res.status };
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = data.choices?.[0]?.message?.content;
+  if (!text) return { ok: false, status: 502 };
+  return { ok: true, text };
 }
 
 /**
- * Analyse une photo d'assiette en mode ultra-économe en tokens (~85% d'économie) :
- * - Photo 512px (1 seule tuile = ~258 tokens)
- * - Modèle gemini-3.5-flash-lite (le moins cher et le plus rapide)
- * - Sortie JSON ultra-compacte (nom + grammes + 4 macros fallback)
- * - Enrichissement des 38 nutriments en local via Ciqual / Fast-Food (0 token)
+ * Analyse une photo d'assiette en mode ultra-économe en tokens :
+ * - Cache SHA-256 (0 token si photo + indice déjà scannés)
+ * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite) ou `hd` (768px, gemini-2.5-flash)
+ * - Sortie JSON ultra-compacte (~55 tokens prompt + indice court optionnel)
+ * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
 export async function POST(request: Request) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+
+  if (!geminiKey && !groqKey) {
     return NextResponse.json(
       {
-        error: "GEMINI_NOT_CONFIGURED",
-        message: "Clé API Gemini manquante.",
+        error: "AI_NOT_CONFIGURED",
+        message: "Clé API Gemini ou Groq manquante dans .env.local.",
       },
       { status: 503 },
     );
@@ -98,91 +197,161 @@ export async function POST(request: Request) {
     );
   }
 
-  // Prompt ultra-court (~55 tokens)
-  const prompt = `Identifie chaque aliment visible sur la photo en français.
-JSON strict uniquement:
-{"t":"Titre court","n":"Remarque courte","i":[{"n":"Nom aliment","g":150,"c":"h|m|l","m":[kcal100g,prot100g,gluc100g,lip100g]}]}`;
+  const { imageBase64, mimeType, mode, hint } = parsed.data;
+  const cacheKey = buildPlateCacheKey(imageBase64, mode, hint);
+  const cached = getCachedPlateScan(cacheKey);
+  if (cached) {
+    return NextResponse.json({
+      ...cached,
+      cached: true,
+    } satisfies PlateScanResponse);
+  }
 
-  const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
-  let lastStatus = 502;
+  const prompt = buildVisionPrompt(hint, mode);
+  const maxOutputTokens = mode === "hd" ? 650 : 420;
 
-  for (const model of models) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType: parsed.data.mimeType,
-                      data: parsed.data.imageBase64,
-                    },
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.1,
-              maxOutputTokens: 450,
-            },
+  type ProviderAttempt = {
+    label: string;
+    run: () => Promise<{ ok: true; text: string } | { ok: false; status: number }>;
+  };
+
+  const attempts: ProviderAttempt[] = [];
+  if (mode === "eco") {
+    if (groqKey) {
+      attempts.push({
+        label: "Groq Llama 4 Scout",
+        run: () =>
+          callGroqVision({
+            apiKey: groqKey,
+            prompt,
+            imageBase64,
+            mimeType,
+            maxTokens: maxOutputTokens,
           }),
-          signal: AbortSignal.timeout(20000),
+      });
+    }
+    if (geminiKey) {
+      attempts.push(
+        {
+          label: "Gemini 2.5 Flash-Lite",
+          run: () =>
+            callGeminiVision({
+              apiKey: geminiKey,
+              model: "gemini-2.5-flash-lite",
+              prompt,
+              imageBase64,
+              mimeType,
+              maxOutputTokens,
+            }),
+        },
+        {
+          label: "Gemini 2.5 Flash",
+          run: () =>
+            callGeminiVision({
+              apiKey: geminiKey,
+              model: "gemini-2.5-flash",
+              prompt,
+              imageBase64,
+              mimeType,
+              maxOutputTokens,
+            }),
         },
       );
+    }
+  } else {
+    if (geminiKey) {
+      attempts.push(
+        {
+          label: "Gemini 2.5 Flash",
+          run: () =>
+            callGeminiVision({
+              apiKey: geminiKey,
+              model: "gemini-2.5-flash",
+              prompt,
+              imageBase64,
+              mimeType,
+              maxOutputTokens,
+            }),
+        },
+        {
+          label: "Gemini 2.5 Flash-Lite",
+          run: () =>
+            callGeminiVision({
+              apiKey: geminiKey,
+              model: "gemini-2.5-flash-lite",
+              prompt,
+              imageBase64,
+              mimeType,
+              maxOutputTokens,
+            }),
+        },
+      );
+    }
+    if (groqKey) {
+      attempts.push({
+        label: "Groq Llama 4 Scout",
+        run: () =>
+          callGroqVision({
+            apiKey: groqKey,
+            prompt,
+            imageBase64,
+            mimeType,
+            maxTokens: maxOutputTokens,
+          }),
+      });
+    }
+  }
 
-      if (!res.ok) {
-        lastStatus = res.status;
+  let lastStatus = 502;
+  const confMap = {
+    h: "high",
+    m: "medium",
+    l: "low",
+  } as const;
+
+  for (const attempt of attempts) {
+    try {
+      const result = await attempt.run();
+      if (!result.ok) {
+        lastStatus = result.status;
         continue;
       }
 
-      const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) continue;
-
-      const cleaned = rawText
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/```$/i, "")
-        .trim();
-
-      const validated = compactPlateSchema.safeParse(JSON.parse(cleaned));
+      const validated = parseCompactPayload(result.text);
       if (!validated.success) continue;
-
-      const confMap = {
-        h: "high",
-        m: "medium",
-        l: "low",
-      } as const;
 
       const payload: PlateScanResponse = {
         dishTitle: validated.data.t,
         notes: validated.data.n,
-        items: validated.data.i.map((item) => ({
-          id: crypto.randomUUID(),
-          name: item.n,
-          estimatedGrams: Math.round(item.g),
-          confidence: confMap[item.c],
-          nutritionPer100g: resolveNutritionLocally(item.n, item.m),
-        })),
+        mode,
+        provider: attempt.label,
+        cached: false,
+        items: validated.data.i.map((item) => {
+          const resolved = resolvePlateFoodLocally(item.n, item.m);
+          return {
+            id: crypto.randomUUID(),
+            name: item.n,
+            estimatedGrams: Math.round(item.g),
+            confidence: confMap[item.c],
+            nutritionPer100g: resolved.nutritionPer100g,
+            nutritionSource: resolved.nutritionSource,
+            matchedCatalogName: resolved.matchedCatalogName,
+          };
+        }),
       };
 
+      setCachedPlateScan(cacheKey, payload);
       return NextResponse.json(payload);
     } catch {
-      // Tente le modèle suivant
+      // Tente le fournisseur / modèle suivant
     }
   }
 
   return NextResponse.json(
-    { error: `Impossible d'analyser cette photo (HTTP ${lastStatus}).` },
+    {
+      error: "VISION_UNAVAILABLE",
+      message: `Analyse photo indisponible pour le moment (code ${lastStatus}). Vérifie ta clé API ou utilise la recherche / le code-barres.`,
+    },
     { status: 502 },
   );
 }

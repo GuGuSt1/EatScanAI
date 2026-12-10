@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Loader2,
   Plus,
+  RefreshCw,
   ScanBarcode,
   Search,
   Smartphone,
@@ -33,6 +34,7 @@ import { scaleNutrition, sumNutrition } from "@/modules/nutrition";
 import { compressImageToBase64 } from "@/modules/scanner/image-utils";
 import type {
   DetectedPlateItem,
+  PlateScanMode,
   PlateScanResponse,
 } from "@/modules/scanner/types";
 import { cn } from "@/lib/utils";
@@ -81,9 +83,15 @@ export function ScannerView() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [scanningPhoto, setScanningPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoHint, setPhotoHint] = useState("");
+  const [scanMode, setScanMode] = useState<PlateScanMode>("eco");
+  const [scanProvider, setScanProvider] = useState<string>("");
+  const [scanCached, setScanCached] = useState(false);
   const [plateTitle, setPlateTitle] = useState<string>("");
   const [plateNotes, setPlateNotes] = useState<string>("");
   const [detectedItems, setDetectedItems] = useState<EditablePlateItem[]>([]);
+  const [hasLastPhoto, setHasLastPhoto] = useState(false);
+  const lastPhotoFileRef = useRef<File | null>(null);
 
   // === État Code-Barres & QR Code ===
   const [barcodeInput, setBarcodeInput] = useState("");
@@ -411,16 +419,20 @@ export function ScannerView() {
     };
   }, [isMobile, activeTab, cameraActive, scannedProduct]);
 
-  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  async function analyzePhotoFile(file: File, mode: PlateScanMode) {
+    lastPhotoFileRef.current = file;
+    setHasLastPhoto(true);
     setPhotoError(null);
-    setDetectedItems([]);
+    setScanMode(mode);
     setScanningPhoto(true);
+    if (mode === "eco") {
+      setDetectedItems([]);
+    }
 
     try {
-      const compressed = await compressImageToBase64(file);
+      const maxDim = mode === "hd" ? 768 : 512;
+      const quality = mode === "hd" ? 0.8 : 0.68;
+      const compressed = await compressImageToBase64(file, maxDim, quality);
       setPreviewUrl(compressed.previewUrl);
 
       const res = await fetch("/api/ai/scan-plate", {
@@ -429,6 +441,8 @@ export function ScannerView() {
         body: JSON.stringify({
           imageBase64: compressed.base64,
           mimeType: compressed.mimeType,
+          mode,
+          hint: photoHint.trim(),
         }),
       });
       const data = (await res.json()) as Partial<PlateScanResponse> & {
@@ -445,6 +459,8 @@ export function ScannerView() {
 
       setPlateTitle(data.dishTitle ?? "Assiette analysée");
       setPlateNotes(data.notes ?? "");
+      setScanProvider(data.provider ?? "");
+      setScanCached(Boolean(data.cached));
       setDetectedItems(
         data.items.map((item) => ({ ...item, selected: true })),
       );
@@ -453,6 +469,12 @@ export function ScannerView() {
     } finally {
       setScanningPhoto(false);
     }
+  }
+
+  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await analyzePhotoFile(file, "eco");
   }
 
   const plateSummary = useMemo(() => {
@@ -494,6 +516,8 @@ export function ScannerView() {
     );
     setDetectedItems([]);
     setPreviewUrl(null);
+    setHasLastPhoto(false);
+    lastPhotoFileRef.current = null;
   }
 
   const parsedProductGrams = Number.parseFloat(productGrams);
@@ -632,6 +656,24 @@ export function ScannerView() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="plate-hint-input"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      Indice rapide optionnel (~5 tokens, pour éviter les erreurs cachées)
+                    </label>
+                    <input
+                      id="plate-hint-input"
+                      type="text"
+                      maxLength={160}
+                      value={photoHint}
+                      onChange={(e) => setPhotoHint(e.target.value)}
+                      placeholder="Ex : steak 5%, sauce skyr, riz basmati, sans huile..."
+                      className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                    />
+                  </div>
+
                   <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/5 p-6 text-center transition-colors hover:bg-primary/10">
                     <Camera className="h-8 w-8 text-primary" />
                     <span className="text-sm font-semibold text-foreground">
@@ -661,7 +703,9 @@ export function ScannerView() {
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-white backdrop-blur-xs">
                           <Loader2 className="h-7 w-7 animate-spin" />
                           <span className="text-xs font-semibold">
-                            Analyse de ton assiette par Gemini Vision...
+                            {scanMode === "hd"
+                              ? "Analyse haute précision en cours..."
+                              : "Analyse éco de ton assiette..."}
                           </span>
                         </div>
                       )}
@@ -681,11 +725,26 @@ export function ScannerView() {
               {detectedItems.length > 0 && (
                 <Card className="border-primary/30">
                   <CardHeader>
-                    <CardTitle>{plateTitle}</CardTitle>
-                    <CardDescription>
-                      {plateNotes ||
-                        "Vérifie et ajuste les grammages avant d'ajouter au journal."}
-                    </CardDescription>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <CardTitle>{plateTitle}</CardTitle>
+                        <CardDescription>
+                          {plateNotes ||
+                            "Vérifie et ajuste les grammages avant d'ajouter au journal."}
+                        </CardDescription>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+                          {scanMode === "hd" ? "Haute précision" : "Mode Éco"}
+                          {scanProvider ? ` • ${scanProvider}` : ""}
+                        </span>
+                        {scanCached && (
+                          <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Cache (0 token)
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -746,9 +805,24 @@ export function ScannerView() {
                                 <Check className="h-3.5 w-3.5" />
                               </span>
                               <div className="min-w-0">
-                                <p className="truncate text-sm font-medium">
-                                  {item.name}
-                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="truncate text-sm font-medium">
+                                    {item.name}
+                                  </p>
+                                  {item.nutritionSource &&
+                                  item.nutritionSource !== "ai_estimated" ? (
+                                    <span
+                                      title={item.matchedCatalogName ?? "Base nutritionnelle vérifiée"}
+                                      className="inline-flex shrink-0 items-center rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400"
+                                    >
+                                      Base vérifiée
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                      Estimé IA
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="tabular-nums text-xs text-muted-foreground">
                                   {scaled.calories} kcal • P {scaled.protein}g •
                                   G {scaled.carbs}g • L {scaled.fat}g
@@ -793,17 +867,34 @@ export function ScannerView() {
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleAddPlateItemsToDiary}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Ajouter au{" "}
-                      {MEAL_TYPES.find(
-                        (m) => m.id === activeMealType,
-                      )?.label.toLowerCase()}
-                    </button>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      {hasLastPhoto && scanMode === "eco" && (
+                        <button
+                          type="button"
+                          disabled={scanningPhoto}
+                          onClick={() => {
+                            if (lastPhotoFileRef.current) {
+                              void analyzePhotoFile(lastPhotoFileRef.current, "hd");
+                            }
+                          }}
+                          className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Ré-analyser en haute précision
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleAddPlateItemsToDiary}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Ajouter au{" "}
+                        {MEAL_TYPES.find(
+                          (m) => m.id === activeMealType,
+                        )?.label.toLowerCase()}
+                      </button>
+                    </div>
                   </CardContent>
                 </Card>
               )}
