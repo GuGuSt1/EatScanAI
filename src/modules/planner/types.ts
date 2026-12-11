@@ -4,7 +4,7 @@ import type {
 } from "@/modules/ai-agent";
 import type { MealType } from "@/modules/diary";
 import type { FoodItem } from "@/modules/foods";
-import type { NutritionTotals } from "@/modules/nutrition";
+import { sumNutrition, type NutritionTotals } from "@/modules/nutrition";
 
 export interface PlannedItem {
   id: string;
@@ -12,6 +12,12 @@ export interface PlannedItem {
   mealType: MealType;
   food: FoodItem;
   quantityGrams: number;
+  /** Identifiant de groupe lorsqu'un ensemble d'ingrédients provient d'une même recette */
+  recipeGroupId?: string | null;
+  /** Identifiant de la recette source (catalogue ou perso) */
+  recipeId?: string | null;
+  /** Nom affiché de la recette regroupée dans le planning */
+  recipeName?: string | null;
   /** Apports prévus pour cet item (enrichis automatiquement par l'agent IA) */
   plannedNutrition: NutritionTotals;
   enrichmentStatus?: EnrichmentStatus;
@@ -21,6 +27,77 @@ export interface PlannedItem {
   checkedAt: string | null;
   /** ID de l'entrée synchronisée dans le journal quotidien */
   linkedDiaryEntryId: string | null;
+}
+
+export type PlannedMealItem = PlannedItem;
+
+export type PlannedMealDisplayEntry =
+  | {
+      kind: "recipe";
+      groupId: string;
+      recipeId?: string | null;
+      recipeName: string;
+      items: PlannedItem[];
+      totalNutrition: NutritionTotals;
+      checkedCount: number;
+      allChecked: boolean;
+    }
+  | {
+      kind: "food";
+      item: PlannedItem;
+    };
+
+/**
+ * Regroupe les ingrédients partageant un même `recipeGroupId` sous une seule
+ * entrée « Recette » pour l'affichage du planning, tout en conservant les
+ * aliments individuels tels quels.
+ */
+export function groupPlannedMealEntries(
+  mealItems: PlannedItem[],
+): PlannedMealDisplayEntry[] {
+  const entries: PlannedMealDisplayEntry[] = [];
+  const groupItemsMap = new Map<string, PlannedItem[]>();
+
+  for (const item of mealItems) {
+    const groupId = item.recipeGroupId?.trim();
+    const recipeName = item.recipeName?.trim();
+    if (!groupId || !recipeName) continue;
+
+    const existing = groupItemsMap.get(groupId);
+    if (existing) {
+      existing.push(item);
+    } else {
+      groupItemsMap.set(groupId, [item]);
+    }
+  }
+
+  const emittedGroups = new Set<string>();
+  for (const item of mealItems) {
+    const groupId = item.recipeGroupId?.trim();
+    const recipeName = item.recipeName?.trim();
+    if (!groupId || !recipeName) {
+      entries.push({ kind: "food", item });
+      continue;
+    }
+
+    if (emittedGroups.has(groupId)) continue;
+    emittedGroups.add(groupId);
+
+    const groupItems = groupItemsMap.get(groupId) ?? [item];
+    const checkedCount = groupItems.filter((g) => g.checked).length;
+    entries.push({
+      kind: "recipe",
+      groupId,
+      recipeId: item.recipeId ?? null,
+      recipeName,
+      items: groupItems,
+      totalNutrition: sumNutrition(groupItems.map((g) => g.plannedNutrition)),
+      checkedCount,
+      allChecked: checkedCount === groupItems.length,
+    });
+  }
+
+  return entries;
 }
 
 export interface WeekDayInfo {

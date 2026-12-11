@@ -87,7 +87,7 @@ export function ProgramCoachChat() {
   const { profile } = useOnboardingProfile();
   const {
     items: plannedItems,
-    addPlannedFood,
+    addPlannedRecipe,
     replaceMealPlan,
     clearMealPlan,
     clearDayPlan,
@@ -148,12 +148,16 @@ export function ProgramCoachChat() {
         const recipe = RECIPES_CATALOG.find((r) => r.id === action.recipeId);
         if (!recipe) continue;
         const scale = action.scaleFactor ?? 1;
+        const groupId = crypto.randomUUID();
         replaceMealPlan(
           action.date,
           action.mealType,
           recipe.ingredients.map((ing) => ({
             food: ing.food,
             quantityGrams: Math.max(5, Math.round(ing.quantityGrams * scale)),
+            recipeGroupId: groupId,
+            recipeId: recipe.id,
+            recipeName: recipe.name,
           })),
         );
         applied.push(
@@ -163,14 +167,16 @@ export function ProgramCoachChat() {
         const recipe = RECIPES_CATALOG.find((r) => r.id === action.recipeId);
         if (!recipe) continue;
         const scale = action.scaleFactor ?? 1;
-        for (const ing of recipe.ingredients) {
-          addPlannedFood({
-            date: action.date,
-            mealType: action.mealType,
+        addPlannedRecipe({
+          date: action.date,
+          mealType: action.mealType,
+          recipeId: recipe.id,
+          recipeName: recipe.name,
+          ingredients: recipe.ingredients.map((ing) => ({
             food: ing.food,
             quantityGrams: Math.max(5, Math.round(ing.quantityGrams * scale)),
-          });
-        }
+          })),
+        });
         applied.push(
           `Ajouté au ${MEAL_LABEL_MAP[action.mealType].toLowerCase()} : ${recipe.name}`,
         );
@@ -190,6 +196,9 @@ export function ProgramCoachChat() {
           mealType: MealType;
           food: (typeof RECIPES_CATALOG)[number]["ingredients"][number]["food"];
           quantityGrams: number;
+          recipeGroupId: string;
+          recipeId: string;
+          recipeName: string;
         }> = [];
         const dates = action.days.map((d) => d.date);
         for (const day of action.days) {
@@ -197,6 +206,7 @@ export function ProgramCoachChat() {
             const recipe = RECIPES_CATALOG.find((r) => r.id === meal.recipeId);
             if (!recipe) continue;
             const scale = meal.scaleFactor ?? 1;
+            const groupId = crypto.randomUUID();
             for (const ing of recipe.ingredients) {
               flatEntries.push({
                 date: day.date,
@@ -206,6 +216,9 @@ export function ProgramCoachChat() {
                   5,
                   Math.round(ing.quantityGrams * scale),
                 ),
+                recipeGroupId: groupId,
+                recipeId: recipe.id,
+                recipeName: recipe.name,
               });
             }
           }

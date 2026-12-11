@@ -6,6 +6,7 @@ import {
   formatShoppingListText,
   getWeekDays,
   getWeekStartMonday,
+  groupPlannedMealEntries,
   type PlannedItem,
 } from "@/modules/planner";
 import { scaleNutrition, sumNutrition } from "@/modules/nutrition";
@@ -152,5 +153,80 @@ describe("Module Planner — Plan de la semaine", () => {
       expect(totalKcal).toBeGreaterThanOrEqual(target * 0.95);
       expect(totalKcal).toBeLessThanOrEqual(target * 1.05);
     }
+  });
+
+  it("regroupe les ingrédients d'une recette en une seule entrée tout en gardant la liste de courses détaillée", () => {
+    const template = buildBalancedDietDayTemplate();
+    const ing1 = template[0]!;
+    const ing2 = template[1]!;
+    const standalone = template[2]!;
+
+    const planned: PlannedItem[] = [
+      {
+        id: "r1-1",
+        date: "2026-12-07",
+        mealType: "lunch",
+        food: ing1.food,
+        quantityGrams: 150,
+        recipeGroupId: "grp-bowl-1",
+        recipeId: "cat-bowl-poulet-riz-brocoli",
+        recipeName: "Bowl Poulet Grillé, Riz & Brocoli",
+        plannedNutrition: scaleNutrition(ing1.food.nutritionPer100g, 150),
+        checked: true,
+        checkedAt: "2026-12-07T12:00:00Z",
+        linkedDiaryEntryId: "d-1",
+      },
+      {
+        id: "r1-2",
+        date: "2026-12-07",
+        mealType: "lunch",
+        food: ing2.food,
+        quantityGrams: 180,
+        recipeGroupId: "grp-bowl-1",
+        recipeId: "cat-bowl-poulet-riz-brocoli",
+        recipeName: "Bowl Poulet Grillé, Riz & Brocoli",
+        plannedNutrition: scaleNutrition(ing2.food.nutritionPer100g, 180),
+        checked: true,
+        checkedAt: "2026-12-07T12:00:00Z",
+        linkedDiaryEntryId: "d-2",
+      },
+      {
+        id: "solo-1",
+        date: "2026-12-07",
+        mealType: "lunch",
+        food: standalone.food,
+        quantityGrams: 100,
+        plannedNutrition: scaleNutrition(standalone.food.nutritionPer100g, 100),
+        checked: false,
+        checkedAt: null,
+        linkedDiaryEntryId: null,
+      },
+    ];
+
+    const grouped = groupPlannedMealEntries(planned);
+    expect(grouped).toHaveLength(2);
+
+    const recipeEntry = grouped[0];
+    expect(recipeEntry?.kind).toBe("recipe");
+    if (recipeEntry?.kind === "recipe") {
+      expect(recipeEntry.recipeName).toBe("Bowl Poulet Grillé, Riz & Brocoli");
+      expect(recipeEntry.items).toHaveLength(2);
+      expect(recipeEntry.allChecked).toBe(true);
+      expect(recipeEntry.totalNutrition.calories).toBe(
+        Math.round(
+          planned[0]!.plannedNutrition.calories +
+            planned[1]!.plannedNutrition.calories,
+        ),
+      );
+    }
+
+    const soloEntry = grouped[1];
+    expect(soloEntry?.kind).toBe("food");
+
+    // La liste de courses doit toujours contenir les 3 ingrédients individuels
+    const shopping = buildWeeklyShoppingList(["2026-12-07"], planned).flatMap(
+      (g) => g.items,
+    );
+    expect(shopping).toHaveLength(3);
   });
 });

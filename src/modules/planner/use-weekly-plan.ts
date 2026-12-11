@@ -131,6 +131,115 @@ export function useWeeklyPlan() {
   );
 
   /**
+   * Planifie une recette entière en regroupant tous ses ingrédients sous un même
+   * `recipeGroupId` pour qu'elle s'affiche comme une seule carte Recette tout en
+   * conservant chaque ingrédient pour la liste de courses et les 38 nutriments.
+   */
+  const addPlannedRecipe = useCallback(
+    (params: {
+      date: string;
+      mealType: MealType;
+      recipeId?: string | null;
+      recipeName: string;
+      ingredients: Array<{ food: FoodItem; quantityGrams: number }>;
+    }) => {
+      const { date, mealType, recipeId, recipeName, ingredients } = params;
+      const validIngredients = ingredients.filter(
+        (ing) => Number.isFinite(ing.quantityGrams) && ing.quantityGrams > 0,
+      );
+      if (validIngredients.length === 0) return;
+
+      const groupId = crypto.randomUUID();
+      const created: PlannedItem[] = validIngredients.map((ing) => {
+        const qty = Math.round(ing.quantityGrams * 10) / 10;
+        return {
+          id: crypto.randomUUID(),
+          date,
+          mealType,
+          food: ing.food,
+          quantityGrams: qty,
+          recipeGroupId: groupId,
+          recipeId: recipeId ?? null,
+          recipeName: recipeName.trim(),
+          plannedNutrition: scaleNutrition(ing.food.nutritionPer100g, qty),
+          enrichmentStatus: "done",
+          aiIntel: null,
+          checked: false,
+          checkedAt: null,
+          linkedDiaryEntryId: null,
+        };
+      });
+
+      updateItems((prev) => [...prev, ...created]);
+    },
+    [updateItems],
+  );
+
+  /**
+   * Supprime d'un seul coup tous les ingrédients d'une recette planifiée
+   * (et leurs éventuelles entrées déjà cochées dans le journal).
+   */
+  const removePlannedRecipeGroup = useCallback(
+    (recipeGroupId: string) => {
+      updateItems((prev) => {
+        for (const item of prev) {
+          if (item.recipeGroupId === recipeGroupId && item.linkedDiaryEntryId) {
+            removeEntry(item.linkedDiaryEntryId);
+          }
+        }
+        return prev.filter((i) => i.recipeGroupId !== recipeGroupId);
+      });
+    },
+    [removeEntry, updateItems],
+  );
+
+  /**
+   * Coche ou décoche d'un bloc toute une recette planifiée et synchronise le journal.
+   */
+  const togglePlannedRecipeGroup = useCallback(
+    (recipeGroupId: string) => {
+      updateItems((prev) => {
+        const groupItems = prev.filter((i) => i.recipeGroupId === recipeGroupId);
+        if (groupItems.length === 0) return prev;
+        const allChecked = groupItems.every((i) => i.checked);
+        const nowIso = new Date().toISOString();
+
+        return prev.map((item) => {
+          if (item.recipeGroupId !== recipeGroupId) return item;
+
+          if (allChecked) {
+            if (item.linkedDiaryEntryId) {
+              removeEntry(item.linkedDiaryEntryId);
+            }
+            return {
+              ...item,
+              checked: false,
+              checkedAt: null,
+              linkedDiaryEntryId: null,
+            };
+          }
+
+          if (item.checked) return item;
+          const diaryEntryId = addFoodToMeal({
+            date: item.date,
+            mealType: item.mealType,
+            food: item.food,
+            quantityGrams: item.quantityGrams,
+            existingIntel: item.aiIntel ?? null,
+          });
+          return {
+            ...item,
+            checked: true,
+            checkedAt: nowIso,
+            linkedDiaryEntryId: diaryEntryId,
+          };
+        });
+      });
+    },
+    [addFoodToMeal, removeEntry, updateItems],
+  );
+
+  /**
    * Coche ou décoche un aliment planifié et synchronise automatiquement
    * le Journal Quotidien (ajout au check, retrait au uncheck).
    */
@@ -213,11 +322,20 @@ export function useWeeklyPlan() {
         const additions: PlannedItem[] = [];
         for (const targetDate of targetDates) {
           if (targetDate === sourceDate) continue;
+          const remappedGroupIds = new Map<string, string>();
           for (const src of sourceItems) {
+            let nextGroupId = src.recipeGroupId ?? null;
+            if (nextGroupId) {
+              if (!remappedGroupIds.has(nextGroupId)) {
+                remappedGroupIds.set(nextGroupId, crypto.randomUUID());
+              }
+              nextGroupId = remappedGroupIds.get(nextGroupId)!;
+            }
             additions.push({
               ...src,
               id: crypto.randomUUID(),
               date: targetDate,
+              recipeGroupId: nextGroupId,
               checked: false,
               checkedAt: null,
               linkedDiaryEntryId: null,
@@ -301,7 +419,13 @@ export function useWeeklyPlan() {
     (
       date: string,
       mealType: MealType,
-      entries: Array<{ food: FoodItem; quantityGrams: number }>,
+      entries: Array<{
+        food: FoodItem;
+        quantityGrams: number;
+        recipeGroupId?: string | null;
+        recipeId?: string | null;
+        recipeName?: string | null;
+      }>,
     ) => {
       updateItems((prev) => {
         const kept = prev.filter(
@@ -316,6 +440,9 @@ export function useWeeklyPlan() {
             mealType,
             food: e.food,
             quantityGrams: qty,
+            recipeGroupId: e.recipeGroupId ?? null,
+            recipeId: e.recipeId ?? null,
+            recipeName: e.recipeName ?? null,
             plannedNutrition: scaleNutrition(e.food.nutritionPer100g, qty),
             enrichmentStatus: "done",
             aiIntel: null,
@@ -341,6 +468,9 @@ export function useWeeklyPlan() {
         mealType: MealType;
         food: FoodItem;
         quantityGrams: number;
+        recipeGroupId?: string | null;
+        recipeId?: string | null;
+        recipeName?: string | null;
       }>,
     ) => {
       const weekSet = new Set(weekDates);
@@ -356,6 +486,9 @@ export function useWeeklyPlan() {
             mealType: e.mealType,
             food: e.food,
             quantityGrams: qty,
+            recipeGroupId: e.recipeGroupId ?? null,
+            recipeId: e.recipeId ?? null,
+            recipeName: e.recipeName ?? null,
             plannedNutrition: scaleNutrition(e.food.nutritionPer100g, qty),
             enrichmentStatus: "done",
             aiIntel: null,
@@ -376,8 +509,11 @@ export function useWeeklyPlan() {
     customFoods,
     goals,
     addPlannedFood,
+    addPlannedRecipe,
     removePlannedItem,
+    removePlannedRecipeGroup,
     togglePlannedItem,
+    togglePlannedRecipeGroup,
     checkAllInMeal,
     copyDayToDates,
     applyStarterTemplate,

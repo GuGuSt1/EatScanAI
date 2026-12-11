@@ -6,12 +6,16 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  ChefHat,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Flame,
   Loader2,
   Plus,
+  Search,
   ShoppingCart,
   Sparkles,
   Target,
@@ -39,9 +43,10 @@ import {
   formatWeekRangeLabel,
   getWeekDays,
   getWeekStartMonday,
+  groupPlannedMealEntries,
   useWeeklyPlan,
 } from "@/modules/planner";
-import { RECIPES_CATALOG } from "@/modules/recipes";
+import { RECIPES_CATALOG, useRecipes } from "@/modules/recipes";
 import { cn } from "@/lib/utils";
 
 export function WeeklyPlanView() {
@@ -51,14 +56,18 @@ export function WeeklyPlanView() {
     customFoods,
     goals,
     addPlannedFood,
+    addPlannedRecipe,
     removePlannedItem,
+    removePlannedRecipeGroup,
     togglePlannedItem,
+    togglePlannedRecipeGroup,
     checkAllInMeal,
     copyDayToDates,
     applyStarterTemplate,
     applyGeneratedWeekPlan,
     clearDayPlan,
   } = useWeeklyPlan();
+  const { recipes: savedRecipes } = useRecipes();
   const { profile } = useOnboardingProfile();
 
   const [weekMondayOverride, setWeekMondayOverride] = useState<string | null>(
@@ -68,6 +77,11 @@ export function WeeklyPlanView() {
     null,
   );
   const [modalMealType, setModalMealType] = useState<MealType | null>(null);
+  const [modalTab, setModalTab] = useState<"foods" | "recipes">("foods");
+  const [recipeSearch, setRecipeSearch] = useState("");
+  const [expandedRecipeGroups, setExpandedRecipeGroups] = useState<
+    Record<string, boolean>
+  >({});
   const [generatingWeek, setGeneratingWeek] = useState(false);
   const [shoppingOpen, setShoppingOpen] = useState(false);
   const [checkedShoppingKeys, setCheckedShoppingKeys] = useState<
@@ -188,6 +202,9 @@ export function WeeklyPlanView() {
         mealType: MealType;
         food: (typeof RECIPES_CATALOG)[number]["ingredients"][number]["food"];
         quantityGrams: number;
+        recipeGroupId: string;
+        recipeId: string;
+        recipeName: string;
       }> = [];
 
       for (const day of data.days ?? []) {
@@ -195,12 +212,16 @@ export function WeeklyPlanView() {
           const recipe = recipeById.get(meal.recipeId);
           if (!recipe) continue;
           const factor = meal.scaleFactor || 1;
+          const groupId = crypto.randomUUID();
           for (const ing of recipe.ingredients) {
             flatEntries.push({
               date: day.date,
               mealType: meal.mealType,
               food: ing.food,
               quantityGrams: Math.max(5, Math.round(ing.quantityGrams * factor)),
+              recipeGroupId: groupId,
+              recipeId: recipe.id,
+              recipeName: recipe.name,
             });
           }
         }
@@ -546,7 +567,11 @@ export function WeeklyPlanView() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setModalMealType(meal.id)}
+                    onClick={() => {
+                      setModalTab("foods");
+                      setRecipeSearch("");
+                      setModalMealType(meal.id);
+                    }}
                     className="inline-flex items-center gap-1 rounded-xl bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -562,83 +587,213 @@ export function WeeklyPlanView() {
                   </div>
                 ) : (
                   <ul className="space-y-2">
-                    {mealItems.map((item) => (
-                      <li
-                        key={item.id}
-                        className={cn(
-                          "rounded-xl border p-2.5 transition-all",
-                          item.checked
-                            ? "border-emerald-500/30 bg-emerald-500/5"
-                            : "border-border bg-background hover:border-primary/40",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <button
-                            type="button"
-                            onClick={() => togglePlannedItem(item.id)}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    {groupPlannedMealEntries(mealItems).map((entry) => {
+                      if (entry.kind === "recipe") {
+                        const isExpanded = Boolean(
+                          expandedRecipeGroups[entry.groupId],
+                        );
+                        return (
+                          <li
+                            key={entry.groupId}
+                            className={cn(
+                              "rounded-xl border p-2.5 transition-all",
+                              entry.allChecked
+                                ? "border-emerald-500/30 bg-emerald-500/5"
+                                : "border-border bg-background hover:border-primary/40",
+                            )}
                           >
-                            <span
-                              className={cn(
-                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors",
-                                item.checked
-                                  ? "border-emerald-500 bg-emerald-500 text-white"
-                                  : "border-border bg-card text-transparent hover:border-primary",
-                              )}
-                            >
-                              <Check className="h-4 w-4" />
-                            </span>
+                            <div className="flex items-center justify-between gap-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  togglePlannedRecipeGroup(entry.groupId)
+                                }
+                                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                              >
+                                <span
+                                  className={cn(
+                                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors",
+                                    entry.allChecked
+                                      ? "border-emerald-500 bg-emerald-500 text-white"
+                                      : "border-border bg-card text-transparent hover:border-primary",
+                                  )}
+                                >
+                                  <Check className="h-4 w-4" />
+                                </span>
 
-                            <div className="min-w-0 flex-1">
-                              <p
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                      <ChefHat className="h-3 w-3" />
+                                      Recette
+                                    </span>
+                                    <p
+                                      className={cn(
+                                        "truncate text-sm font-semibold",
+                                        entry.allChecked
+                                          ? "text-muted-foreground line-through"
+                                          : "text-foreground",
+                                      )}
+                                    >
+                                      {entry.recipeName}
+                                    </p>
+                                  </div>
+                                  <p className="mt-0.5 truncate tabular-nums text-xs text-muted-foreground">
+                                    {entry.items.length} ingrédients • P{" "}
+                                    {entry.totalNutrition.protein}g • G{" "}
+                                    {entry.totalNutrition.carbs}g • L{" "}
+                                    {entry.totalNutrition.fat}g
+                                  </p>
+                                </div>
+                              </button>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "tabular-nums text-sm font-semibold",
+                                    entry.allChecked
+                                      ? "text-emerald-600 dark:text-emerald-400"
+                                      : "text-foreground",
+                                  )}
+                                >
+                                  {entry.totalNutrition.calories} kcal
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRecipeGroups((prev) => ({
+                                      ...prev,
+                                      [entry.groupId]: !isExpanded,
+                                    }))
+                                  }
+                                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  aria-label={
+                                    isExpanded
+                                      ? "Masquer les ingrédients"
+                                      : "Voir les ingrédients"
+                                  }
+                                  title="Voir le détail des ingrédients"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    removePlannedRecipeGroup(entry.groupId)
+                                  }
+                                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                                  aria-label={`Retirer la recette ${entry.recipeName} du plan`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {isExpanded && (
+                              <ul className="mt-2 space-y-1 border-t border-border/70 pl-9 pt-2 text-[11px] text-muted-foreground">
+                                {entry.items.map((sub) => (
+                                  <li
+                                    key={sub.id}
+                                    className="flex items-center justify-between gap-2 tabular-nums"
+                                  >
+                                    <span className="truncate">
+                                      • {sub.food.name}
+                                    </span>
+                                    <span className="shrink-0">
+                                      {sub.quantityGrams} {sub.food.baseUnit} (
+                                      {sub.plannedNutrition.calories} kcal)
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      }
+
+                      const item = entry.item;
+                      return (
+                        <li
+                          key={item.id}
+                          className={cn(
+                            "rounded-xl border p-2.5 transition-all",
+                            item.checked
+                              ? "border-emerald-500/30 bg-emerald-500/5"
+                              : "border-border bg-background hover:border-primary/40",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <button
+                              type="button"
+                              onClick={() => togglePlannedItem(item.id)}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              <span
                                 className={cn(
-                                  "truncate text-sm font-medium",
+                                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors",
                                   item.checked
-                                    ? "text-muted-foreground line-through"
+                                    ? "border-emerald-500 bg-emerald-500 text-white"
+                                    : "border-border bg-card text-transparent hover:border-primary",
+                                )}
+                              >
+                                <Check className="h-4 w-4" />
+                              </span>
+
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className={cn(
+                                    "truncate text-sm font-medium",
+                                    item.checked
+                                      ? "text-muted-foreground line-through"
+                                      : "text-foreground",
+                                  )}
+                                >
+                                  {item.food.name}
+                                </p>
+                                <p className="truncate tabular-nums text-xs text-muted-foreground">
+                                  {item.quantityGrams} {item.food.baseUnit} • P{" "}
+                                  {item.plannedNutrition.protein}g • G{" "}
+                                  {item.plannedNutrition.carbs}g • L{" "}
+                                  {item.plannedNutrition.fat}g
+                                </p>
+                              </div>
+                            </button>
+
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span
+                                className={cn(
+                                  "tabular-nums text-sm font-semibold",
+                                  item.checked
+                                    ? "text-emerald-600 dark:text-emerald-400"
                                     : "text-foreground",
                                 )}
                               >
-                                {item.food.name}
-                              </p>
-                              <p className="truncate tabular-nums text-xs text-muted-foreground">
-                                {item.quantityGrams} {item.food.baseUnit} • P{" "}
-                                {item.plannedNutrition.protein}g • G{" "}
-                                {item.plannedNutrition.carbs}g • L{" "}
-                                {item.plannedNutrition.fat}g
-                              </p>
+                                {item.plannedNutrition.calories} kcal
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removePlannedItem(item.id)}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                                aria-label={`Retirer ${item.food.name} du plan`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                          </button>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                "tabular-nums text-sm font-semibold",
-                                item.checked
-                                  ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-foreground",
-                              )}
-                            >
-                              {item.plannedNutrition.calories} kcal
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => removePlannedItem(item.id)}
-                              className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
-                              aria-label={`Retirer ${item.food.name} du plan`}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
                           </div>
-                        </div>
 
-                        <div className="pl-9">
-                          <FoodIntelBadge
-                            status={item.enrichmentStatus}
-                            intel={item.aiIntel}
-                          />
-                        </div>
-                      </li>
-                    ))}
+                          <div className="pl-9">
+                            <FoodIntelBadge
+                              status={item.enrichmentStatus}
+                              intel={item.aiIntel}
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </CardContent>
@@ -772,14 +927,162 @@ export function WeeklyPlanView() {
               </button>
             </div>
 
-            <FoodSearchPanel
-              compact
-              defaultDate={selectedDate}
-              defaultMealType={modalMealType}
-              customFoods={customFoods}
-              onAddFood={addPlannedFood}
-              onClose={() => setModalMealType(null)}
-            />
+            <div className="mb-4 inline-flex rounded-xl border border-border bg-muted/60 p-1">
+              <button
+                type="button"
+                onClick={() => setModalTab("foods")}
+                className={cn(
+                  "rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                  modalTab === "foods"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Aliments
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab("recipes")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                  modalTab === "recipes"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <ChefHat className="h-3.5 w-3.5 text-primary" />
+                Recettes
+              </button>
+            </div>
+
+            {modalTab === "foods" ? (
+              <FoodSearchPanel
+                compact
+                defaultDate={selectedDate}
+                defaultMealType={modalMealType}
+                customFoods={customFoods}
+                onAddFood={addPlannedFood}
+                onClose={() => setModalMealType(null)}
+              />
+            ) : (
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={recipeSearch}
+                    onChange={(e) => setRecipeSearch(e.target.value)}
+                    placeholder="Rechercher une recette (poulet, skyr, saumon, tofu...)"
+                    className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-sm outline-none focus:border-primary"
+                  />
+                </div>
+
+                <div className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+                  {savedRecipes
+                    .filter((r) =>
+                      r.name
+                        .toLowerCase()
+                        .includes(recipeSearch.trim().toLowerCase()),
+                    )
+                    .map((r) => {
+                      const factor = 1 / Math.max(0.25, r.servings || 1);
+                      const cal = Math.round(r.totalNutrition.calories * factor);
+                      const prot = Math.round(r.totalNutrition.protein * factor);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            addPlannedRecipe({
+                              date: selectedDate,
+                              mealType: modalMealType,
+                              recipeId: r.id,
+                              recipeName: r.name,
+                              ingredients: r.ingredients.map((ing) => ({
+                                food: ing.food,
+                                quantityGrams: ing.quantityGrams * factor,
+                              })),
+                            });
+                            notify(`Recette "${r.name}" ajoutée au plan !`);
+                            setModalMealType(null);
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-background p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              {r.name}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              Ma recette • {r.ingredients.length} ingrédients
+                            </p>
+                          </div>
+                          <span className="shrink-0 tabular-nums text-xs font-semibold text-primary">
+                            {cal} kcal • P {prot}g
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                  {RECIPES_CATALOG.filter((r) => {
+                    const q = recipeSearch.trim().toLowerCase();
+                    if (!q) return r.mealType === modalMealType || true;
+                    return (
+                      r.name.toLowerCase().includes(q) ||
+                      r.tags.some((t) => t.toLowerCase().includes(q))
+                    );
+                  })
+                    .sort((a, b) =>
+                      a.mealType === modalMealType && b.mealType !== modalMealType
+                        ? -1
+                        : b.mealType === modalMealType && a.mealType !== modalMealType
+                          ? 1
+                          : 0,
+                    )
+                    .slice(0, 24)
+                    .map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => {
+                          addPlannedRecipe({
+                            date: selectedDate,
+                            mealType: modalMealType,
+                            recipeId: r.id,
+                            recipeName: r.name,
+                            ingredients: r.ingredients.map((ing) => ({
+                              food: ing.food,
+                              quantityGrams: ing.quantityGrams,
+                            })),
+                          });
+                          notify(`Recette "${r.name}" ajoutée au plan !`);
+                          setModalMealType(null);
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-background p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-foreground">
+                              {r.name}
+                            </span>
+                            {r.mealType === modalMealType && (
+                              <span className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                Conseillé
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {r.ingredients.length} ingrédients • {r.prepMinutes} min
+                          </p>
+                        </div>
+                        <span className="shrink-0 tabular-nums text-xs font-semibold text-primary">
+                          {r.totalNutrition.calories} kcal • P{" "}
+                          {r.totalNutrition.protein}g
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
