@@ -1,7 +1,7 @@
 /**
  * Client IA unifié pour EatScanAI.
- * Utilise Gemini 3.5 Flash (`gemini-3.5-flash` / `gemini-3.5-flash-lite`) via Google AI,
- * avec secours automatique sur Neon AI Gateway si configuré.
+ * Utilise Google Gemini en priorité, avec secours automatique sur
+ * NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`) et Neon AI Gateway.
  */
 
 export interface AiChatMessage {
@@ -18,7 +18,11 @@ export interface CallAiOptions {
 
 export interface CallAiResult {
   text: string;
-  provider: "gemini" | "neon-gateway";
+  provider: "gemini" | "nvidia-nim" | "groq" | "neon-gateway";
+}
+
+function stripThinkTags(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
 
 async function callGoogleGenerateContent(
@@ -58,15 +62,12 @@ async function callGoogleGenerateContent(
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? null;
 }
 
-async function callNeonGateway(
-  baseUrl: string,
+async function callOpenAiCompatibleChat(
+  endpoint: string,
   token: string,
+  models: string[],
   options: CallAiOptions,
 ): Promise<string | null> {
-  const cleanBase = baseUrl.replace(/\/+$/, "");
-  const endpoint = `${cleanBase}/v1/chat/completions`;
-  const models = ["gemini-3.5-flash", "claude-opus-4-6", "claude-opus-4-5"];
-
   const messages = [
     { role: "system", content: options.systemPrompt },
     ...options.messages.map((m) => ({ role: m.role, content: m.content })),
@@ -94,8 +95,11 @@ async function callNeonGateway(
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
-      const content = data.choices?.[0]?.message?.content;
-      if (content) return content;
+      const rawContent = data.choices?.[0]?.message?.content;
+      if (rawContent) {
+        const cleaned = stripThinkTags(rawContent);
+        if (cleaned) return cleaned;
+      }
     } catch {
       // Essaie le modèle suivant
     }
@@ -103,14 +107,47 @@ async function callNeonGateway(
   return null;
 }
 
+async function callNvidiaNim(
+  apiKey: string,
+  options: CallAiOptions,
+): Promise<string | null> {
+  return callOpenAiCompatibleChat(
+    "https://integrate.api.nvidia.com/v1/chat/completions",
+    apiKey,
+    [
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+    ],
+    options,
+  );
+}
+
+async function callNeonGateway(
+  baseUrl: string,
+  token: string,
+  options: CallAiOptions,
+): Promise<string | null> {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  return callOpenAiCompatibleChat(
+    `${cleanBase}/v1/chat/completions`,
+    token,
+    ["gemini-3.5-flash", "claude-opus-4-6", "claude-opus-4-5"],
+    options,
+  );
+}
+
 export async function callAiModel(
   options: CallAiOptions,
 ): Promise<CallAiResult | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
-  // 1. Google Gemini API — gemini-3.5-flash-lite en priorité (~0.9s, 13x plus rapide que 3.5-flash)
+  // 1. Google Gemini API — modèles Flash / Flash-Lite en priorité
   if (apiKey) {
-    const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+    const models = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash-lite",
+    ];
     for (const model of models) {
       try {
         const text = await callGoogleGenerateContent(
@@ -124,7 +161,14 @@ export async function callAiModel(
     }
   }
 
-  // 2. Fallback Neon AI Gateway si configuré
+  // 2. Fallback NVIDIA NIM gratuit si configuré
+  const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
+  if (nvidiaKey) {
+    const text = await callNvidiaNim(nvidiaKey, options);
+    if (text) return { text, provider: "nvidia-nim" };
+  }
+
+  // 3. Fallback Neon AI Gateway si configuré
   const gatewayUrl = process.env.NEON_AI_GATEWAY_BASE_URL?.trim();
   const gatewayToken = process.env.NEON_AI_GATEWAY_TOKEN?.trim();
   if (gatewayUrl && gatewayToken) {

@@ -136,7 +136,8 @@ const aiResponseSchema = z.object({
 });
 
 function extractJson(rawText: string): unknown {
-  const trimmed = rawText.trim();
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const trimmed = withoutThink.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1]!.trim() : trimmed;
   try {

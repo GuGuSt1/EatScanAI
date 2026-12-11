@@ -1,7 +1,7 @@
 import type { MealType } from "@/modules/diary";
 
 /**
- * Identifiants des 20 recettes du catalogue possédant leur propre photo studio
+ * Identifiants des 32 recettes du catalogue possédant leur propre photo studio
  * générée en WebP 800×450 dans `public/meals/recipes/<id>.webp`.
  */
 export const VERIFIED_RECIPE_PHOTO_IDS = [
@@ -10,7 +10,19 @@ export const VERIFIED_RECIPE_PHOTO_IDS = [
   "cat-omelette-epinards-emmental",
   "cat-overnight-oats-choco-noisette",
   "cat-bowl-fromage-blanc-myrtilles",
+  "cat-pancakes-avoine-banane-whey",
+  "cat-yaourt-grec-kiwi-noix",
+  "cat-brouillade-saumon-pain-complet",
+  "cat-smoothie-bowl-fraises-whey",
+  "cat-tartines-pb-pomme-cannelle",
+  "cat-brunch-dinde-oeufs-tomates",
   "cat-bowl-poulet-riz-brocoli",
+  "cat-bowl-veggie-lentilles-tofu",
+  "cat-buddha-bowl-pois-chiches-patate",
+  "cat-dinde-riz-complet-poivron",
+  "cat-salade-lentilles-oeufs-carottes",
+  "cat-cabillaud-pommes-terre-haricots",
+  "cat-boeuf-quinoa-courgette-tomate",
   "cat-salade-quinoa-thon-avocat",
   "cat-boeuf-patate-douce-haricots",
   "cat-poke-saumon-riz-avocat",
@@ -39,30 +51,18 @@ export const DEFAULT_MEAL_PHOTOS: Record<MealType, string> = {
 };
 
 const CATALOG_PHOTO_ALIASES: Record<string, VerifiedRecipePhotoId> = {
-  "cat-pancakes-avoine-banane-whey": "cat-porridge-skyr-banane",
-  "cat-yaourt-grec-kiwi-noix": "cat-snack-kiwi-noix",
-  "cat-brouillade-saumon-pain-complet": "cat-avocado-egg-toast",
-  "cat-smoothie-bowl-fraises-whey": "cat-snack-skyr-fraises-chocolat",
-  "cat-tartines-pb-pomme-cannelle": "cat-snack-pomme-amandes",
-  "cat-brunch-dinde-oeufs-tomates": "cat-poelee-pois-chiches-epinards-oeufs",
-  "cat-bowl-veggie-lentilles-tofu": "cat-poelee-pois-chiches-epinards-oeufs",
-  "cat-buddha-bowl-pois-chiches-patate": "cat-poelee-pois-chiches-epinards-oeufs",
-  "cat-dinde-riz-complet-poivron": "cat-poulet-patate-douce-poivron",
-  "cat-salade-lentilles-oeufs-carottes": "cat-salade-quinoa-thon-avocat",
-  "cat-cabillaud-pommes-terre-haricots": "cat-saumon-patate-douce-brocoli",
-  "cat-boeuf-quinoa-courgette-tomate": "cat-boeuf-patate-douce-haricots",
   "cat-salade-poulet-avocat-concombre": "cat-bowl-poulet-riz-brocoli",
-  "cat-cabillaud-riz-complet-courgette": "cat-saumon-patate-douce-brocoli",
-  "cat-thon-pommes-terre-tomate-oeuf": "cat-salade-quinoa-thon-avocat",
-  "cat-tofu-brocoli-riz-basmati": "cat-bowl-poulet-riz-brocoli",
+  "cat-cabillaud-riz-complet-courgette": "cat-cabillaud-pommes-terre-haricots",
+  "cat-thon-pommes-terre-tomate-oeuf": "cat-salade-lentilles-oeufs-carottes",
+  "cat-tofu-brocoli-riz-basmati": "cat-bowl-veggie-lentilles-tofu",
   "cat-saumon-quinoa-epinards": "cat-saumon-patate-douce-brocoli",
-  "cat-dinde-haricots-pommes-terre": "cat-poulet-patate-douce-poivron",
-  "cat-dhal-lentilles-carottes-riz": "cat-poelee-pois-chiches-epinards-oeufs",
+  "cat-dinde-haricots-pommes-terre": "cat-dinde-riz-complet-poivron",
+  "cat-dhal-lentilles-carottes-riz": "cat-bowl-veggie-lentilles-tofu",
   "cat-omelette-courgette-pommes-terre": "cat-omelette-epinards-emmental",
-  "cat-boeuf-brocoli-riz-complet": "cat-boeuf-patate-douce-haricots",
-  "cat-snack-banane-peanut-butter": "cat-snack-shaker-whey-banane",
-  "cat-snack-oeufs-durs-carottes": "cat-omelette-epinards-emmental",
-  "cat-snack-yaourt-grec-pomme": "cat-snack-pomme-amandes",
+  "cat-boeuf-brocoli-riz-complet": "cat-boeuf-quinoa-courgette-tomate",
+  "cat-snack-banane-peanut-butter": "cat-tartines-pb-pomme-cannelle",
+  "cat-snack-oeufs-durs-carottes": "cat-salade-lentilles-oeufs-carottes",
+  "cat-snack-yaourt-grec-pomme": "cat-yaourt-grec-kiwi-noix",
 };
 
 interface PhotoDescriptor {

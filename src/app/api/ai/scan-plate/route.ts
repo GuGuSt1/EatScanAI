@@ -166,20 +166,21 @@ async function callOpenAiCompatibleVision(params: {
 /**
  * Analyse une photo d'assiette en mode ultra-économe en tokens :
  * - Cache SHA-256 (0 token si photo + indice déjà scannés)
- * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite) ou `hd` (768px, gemini-2.5-flash)
+ * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite / NVIDIA Nemotron 3.5 VL) ou `hd` (768px, NVIDIA Nemotron 3.5 VL / gemini-2.5-flash)
  * - Sortie JSON ultra-compacte (~55 tokens prompt + indice court optionnel)
  * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
 export async function POST(request: Request) {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const groqKey = process.env.GROQ_API_KEY?.trim();
+  const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
 
-  if (!geminiKey && !groqKey) {
+  if (!geminiKey && !groqKey && !nvidiaKey) {
     return NextResponse.json(
       {
         error: "AI_NOT_CONFIGURED",
         message:
-          "Clé API Gemini ou Groq manquante dans .env.local.",
+          "Clé API Gemini, Groq ou NVIDIA NIM manquante dans .env.local.",
       },
       { status: 503 },
     );
@@ -232,6 +233,19 @@ export async function POST(request: Request) {
         maxTokens: maxOutputTokens,
       }),
   });
+  const nvidiaAttempt = (key: string): ProviderAttempt => ({
+    label: "NVIDIA Nemotron 3.5 VL",
+    run: () =>
+      callOpenAiCompatibleVision({
+        endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+        apiKey: key,
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        prompt,
+        imageBase64,
+        mimeType,
+        maxTokens: maxOutputTokens,
+      }),
+  });
 
   if (mode === "eco") {
     if (groqKey) attempts.push(groqAttempt(groqKey));
@@ -249,6 +263,7 @@ export async function POST(request: Request) {
           }),
       });
     }
+    if (nvidiaKey) attempts.push(nvidiaAttempt(nvidiaKey));
     if (geminiKey) {
       attempts.push({
         label: "Gemini 2.5 Flash",
@@ -264,6 +279,7 @@ export async function POST(request: Request) {
       });
     }
   } else {
+    if (nvidiaKey) attempts.push(nvidiaAttempt(nvidiaKey));
     if (geminiKey) {
       attempts.push({
         label: "Gemini 2.5 Flash",
