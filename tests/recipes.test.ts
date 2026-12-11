@@ -128,7 +128,7 @@ describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", ()
   });
 
   it("associe une photo WebP locale existante à toutes les recettes du catalogue", () => {
-    expect(VERIFIED_RECIPE_PHOTO_IDS).toHaveLength(32);
+    expect(VERIFIED_RECIPE_PHOTO_IDS).toHaveLength(45);
 
     for (const id of VERIFIED_RECIPE_PHOTO_IDS) {
       const filePath = path.join(
