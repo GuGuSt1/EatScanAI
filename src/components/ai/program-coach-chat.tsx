@@ -6,7 +6,10 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChefHat,
+  Clock,
   Loader2,
+  Plus,
   RotateCcw,
   Send,
   Sparkles,
@@ -15,12 +18,15 @@ import {
 import type {
   ProgramCoachAction,
   ProgramCoachProposal,
+  ProgramCoachRecipeSuggestion,
 } from "@/app/api/ai/program-chat/route";
 import {
   formatLocalDateIso,
   useDiary,
   type MealType,
 } from "@/modules/diary";
+import type { FoodItem } from "@/modules/foods";
+import { emptyFoodNutrition } from "@/modules/nutrition";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
   getWeekDays,
@@ -38,13 +44,15 @@ interface ChatMessage {
   suggestedReplies?: string[];
   proposal?: ProgramCoachProposal | null;
   proposalStatus?: "pending" | "accepted" | "declined";
+  recipeSuggestion?: ProgramCoachRecipeSuggestion | null;
+  recipeAdded?: boolean;
 }
 
 const QUICK_PROMPTS = [
-  "Que me reste-t-il à manger aujourd'hui selon ce que j'ai déjà pris ?",
+  "Donne-moi une recette pour finir mes calories d'aujourd'hui",
+  "Aide-moi à trouver quoi manger pour finir ma matinée",
   "Est-ce que j'ai assez de protéines aujourd'hui ?",
   "J'ai souvent faim le soir, comment ajuster mon programme ?",
-  "Je ne prends plus de poids malgré mes calories, que me conseilles-tu ?",
 ];
 
 const MEAL_LABEL_MAP: Record<MealType, string> = {
@@ -74,6 +82,7 @@ export function ProgramCoachChat() {
     getDayEntries,
     getDayTotals,
     getDayWater,
+    addFoodToMeal,
   } = useDiary();
   const { profile } = useOnboardingProfile();
   const {
@@ -240,6 +249,60 @@ export function ProgramCoachChat() {
     ]);
   }
 
+  function handleAddRecipeSuggestionToDiary(
+    messageId: string,
+    recipe: ProgramCoachRecipeSuggestion,
+  ) {
+    const activeDate = todayIso || formatLocalDateIso();
+    const catalogMatch = recipe.catalogRecipeId
+      ? RECIPES_CATALOG.find((r) => r.id === recipe.catalogRecipeId)
+      : undefined;
+
+    if (catalogMatch) {
+      const ratioRaw =
+        catalogMatch.totalNutrition.calories > 0
+          ? recipe.calories / catalogMatch.totalNutrition.calories
+          : 1;
+      const scale = Math.min(2.5, Math.max(0.4, ratioRaw));
+      for (const ing of catalogMatch.ingredients) {
+        addFoodToMeal({
+          date: activeDate,
+          mealType: recipe.mealType,
+          food: ing.food,
+          quantityGrams: Math.max(5, Math.round(ing.quantityGrams * scale)),
+        });
+      }
+    } else {
+      const customFood: FoodItem = {
+        id: `coach-recipe:${crypto.randomUUID()}`,
+        source: "ai_estimated",
+        name: recipe.title,
+        brand: "Recette Coach IA",
+        category: "Recettes Coach IA",
+        baseUnit: "g",
+        defaultServingGrams: 100,
+        defaultServingLabel: "1 portion",
+        nutritionPer100g: {
+          ...emptyFoodNutrition(),
+          calories: Math.round(recipe.calories),
+          protein: Math.round(recipe.protein * 10) / 10,
+          carbs: Math.round(recipe.carbs * 10) / 10,
+          fat: Math.round(recipe.fat * 10) / 10,
+        },
+      };
+      addFoodToMeal({
+        date: activeDate,
+        mealType: recipe.mealType,
+        food: customFood,
+        quantityGrams: 100,
+      });
+    }
+
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, recipeAdded: true } : m)),
+    );
+  }
+
   async function sendMessage(rawText?: string) {
     const text = (rawText ?? input).trim();
     if (!text || sending) return;
@@ -400,6 +463,7 @@ export function ProgramCoachChat() {
         applyImmediately?: boolean;
         suggestedReplies?: string[];
         proposal?: ProgramCoachProposal | null;
+        recipeSuggestion?: ProgramCoachRecipeSuggestion | null;
         error?: string;
       };
 
@@ -424,6 +488,7 @@ export function ProgramCoachChat() {
             content: data.reply!,
             appliedLabels,
             suggestedReplies: data.suggestedReplies ?? [],
+            recipeSuggestion: data.recipeSuggestion ?? null,
           },
         ]);
       } else {
@@ -436,6 +501,7 @@ export function ProgramCoachChat() {
             suggestedReplies: data.suggestedReplies ?? [],
             proposal: data.proposal ?? null,
             proposalStatus: data.proposal ? "pending" : undefined,
+            recipeSuggestion: data.recipeSuggestion ?? null,
           },
         ]);
       }
@@ -540,6 +606,102 @@ export function ProgramCoachChat() {
                 >
                   {msg.content}
                 </div>
+
+                {/* Carte de recette générée et calibrée sur la journée */}
+                {msg.recipeSuggestion && (
+                  <div className="w-[94%] space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-bold text-foreground">
+                          <ChefHat className="h-3.5 w-3.5 shrink-0 text-primary" />
+                          <span className="leading-snug">
+                            {msg.recipeSuggestion.title}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 font-semibold text-primary">
+                            {MEAL_LABEL_MAP[msg.recipeSuggestion.mealType]}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3" />
+                            {msg.recipeSuggestion.prepMinutes} min
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="tabular-nums rounded-lg bg-card px-2.5 py-1.5 text-[11px] font-semibold text-foreground shadow-2xs">
+                      {msg.recipeSuggestion.calories} kcal • P{" "}
+                      {msg.recipeSuggestion.protein}g • G{" "}
+                      {msg.recipeSuggestion.carbs}g • L{" "}
+                      {msg.recipeSuggestion.fat}g
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-foreground">
+                        Ingrédients :
+                      </p>
+                      <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+                        {msg.recipeSuggestion.ingredients.map((ing, idx) => (
+                          <li
+                            key={`${ing.name}-${idx}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate text-foreground/90">
+                              • {ing.name}
+                            </span>
+                            <span className="shrink-0 font-medium tabular-nums text-primary">
+                              {ing.quantity}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-foreground">
+                        Préparation :
+                      </p>
+                      <ol className="space-y-1 text-[11px] text-muted-foreground">
+                        {msg.recipeSuggestion.steps.map((step, idx) => (
+                          <li key={idx}>
+                            <span className="font-semibold text-foreground">
+                              {idx + 1}.{" "}
+                            </span>
+                            {step}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+
+                    {msg.recipeAdded ? (
+                      <div className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Ajoutée au{" "}
+                        {MEAL_LABEL_MAP[
+                          msg.recipeSuggestion.mealType
+                        ].toLowerCase()}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddRecipeSuggestionToDiary(
+                            msg.id,
+                            msg.recipeSuggestion!,
+                          )
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Ajouter au{" "}
+                        {MEAL_LABEL_MAP[
+                          msg.recipeSuggestion.mealType
+                        ].toLowerCase()}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Carte de proposition en attente de validation */}
                 {msg.proposal && msg.proposalStatus === "pending" && (

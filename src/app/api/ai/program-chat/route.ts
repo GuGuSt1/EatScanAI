@@ -158,6 +158,29 @@ export interface ProgramCoachProposal {
   actions: ProgramCoachAction[];
 }
 
+const recipeSuggestionSchema = z.object({
+  title: z.string().min(1).max(120),
+  mealType: mealTypeSchema,
+  prepMinutes: z.coerce.number().min(1).max(120).optional().default(10),
+  calories: z.coerce.number().min(0).max(5000),
+  protein: z.coerce.number().min(0).max(400),
+  carbs: z.coerce.number().min(0).max(600),
+  fat: z.coerce.number().min(0).max(300),
+  ingredients: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        quantity: z.string().min(1),
+      }),
+    )
+    .min(1)
+    .max(12),
+  steps: z.array(z.string().min(1)).min(1).max(6),
+  catalogRecipeId: z.string().nullable().optional(),
+});
+
+export type ProgramCoachRecipeSuggestion = z.infer<typeof recipeSuggestionSchema>;
+
 const aiResponseSchema = z.object({
   reply: z.string().min(1),
   applyImmediately: z.boolean().optional().default(false),
@@ -169,6 +192,7 @@ const aiResponseSchema = z.object({
     })
     .nullable()
     .optional(),
+  recipeSuggestion: recipeSuggestionSchema.nullable().optional(),
 });
 
 function extractJson(rawText: string): unknown {
@@ -288,7 +312,8 @@ export async function POST(request: Request) {
 
   const systemPrompt = `Tu es un vrai coach diététicien-nutritionniste humain, bienveillant, concis et ultra-pertinent dans EatScanAI.
 Tu tiens de VRAIES discussions naturelles en français : tu analyses la situation (métabolisme, sport, faim, prise de masse, sèche, repas) et tu ANTICIPES ("proshot") les questions basiques suivantes en proposant 2 ou 3 réponses rapides cliquables dans "suggestedReplies" pour que l'utilisateur n'ait presque pas à taper.
-Tu as un accès EN DIRECT à tout ce que l'utilisateur a déjà mangé et bu aujourd'hui (journal du jour + macros consommées et restantes) : appuie-toi systématiquement dessus quand il demande ce qu'il lui reste à manger, s'il a assez de protéines/eau, ou d'adapter un repas à sa journée.
+- Tu as un accès EN DIRECT à tout ce que l'utilisateur a déjà mangé et bu aujourd'hui (journal du jour + macros consommées et restantes) : appuie-toi systématiquement dessus quand il demande ce qu'il lui reste à manger, s'il a assez de protéines/eau, ou d'adapter un repas à sa journée.
+- Dès que l'utilisateur demande quoi manger pour finir ses calories ou protéines (de la matinée, d'un repas, d'une collation ou de la journée entière), remplis OBLIGATOIREMENT "recipeSuggestion" avec une vraie recette complète, appétissante et réaliste dont les ingrédients et grammages tombent au plus juste sur ses calories/macros restantes (ou du créneau demandé) en respectant ses préférences alimentaires. Sinon mets "recipeSuggestion": null.
 
 RÈGLE D'OR :
 - Ne modifie JAMAIS le programme sans accord explicite !
@@ -319,8 +344,20 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
 {
   "reply": "Réponse claire et humaine en français (2 à 4 phrases max)",
   "applyImmediately": false,
-  "suggestedReplies": ["Réponse rapide 1 (ex: Je fais 4 séances/semaine)", "Réponse rapide 2 (ex: Je veux monter à 4300 kcal)"],
-  "proposal": null ou { "summary": "...", "actions": [...] }
+  "suggestedReplies": ["Réponse rapide 1", "Réponse rapide 2"],
+  "proposal": null ou { "summary": "...", "actions": [...] },
+  "recipeSuggestion": null ou {
+    "title": "Nom appétissant de la recette",
+    "mealType": "breakfast" | "lunch" | "dinner" | "snack",
+    "prepMinutes": 10,
+    "calories": 520,
+    "protein": 42,
+    "carbs": 48,
+    "fat": 16,
+    "ingredients": [{ "name": "Blanc de poulet", "quantity": "150 g" }],
+    "steps": ["Étape 1 concise", "Étape 2 concise"],
+    "catalogRecipeId": null ou "id exact du catalogue si repris"
+  }
 }`;
 
   const aiResult = await callAiModel({
@@ -349,6 +386,22 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
           }
         }
 
+        let cleanRecipeSuggestion: ProgramCoachRecipeSuggestion | null = null;
+        if (validated.data.recipeSuggestion) {
+          const rs = validated.data.recipeSuggestion;
+          cleanRecipeSuggestion = {
+            ...rs,
+            calories: Math.round(rs.calories),
+            protein: Math.round(rs.protein * 10) / 10,
+            carbs: Math.round(rs.carbs * 10) / 10,
+            fat: Math.round(rs.fat * 10) / 10,
+            catalogRecipeId:
+              rs.catalogRecipeId && validRecipeIds.has(rs.catalogRecipeId)
+                ? rs.catalogRecipeId
+                : null,
+          };
+        }
+
         return NextResponse.json({
           engine: aiResult.provider,
           reply: validated.data.reply,
@@ -357,6 +410,7 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
           ),
           suggestedReplies: validated.data.suggestedReplies.slice(0, 3),
           proposal: cleanProposal,
+          recipeSuggestion: cleanRecipeSuggestion,
         });
       }
     } catch {
@@ -368,6 +422,7 @@ Réponds UNIQUEMENT en JSON valide sans markdown :
           applyImmediately: false,
           suggestedReplies: [],
           proposal: null,
+          recipeSuggestion: null,
         });
       }
     }
