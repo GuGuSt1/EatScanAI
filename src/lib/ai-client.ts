@@ -28,6 +28,7 @@ function stripThinkTags(text: string): string {
 async function callGoogleGenerateContent(
   url: string,
   options: CallAiOptions,
+  disableThinking = false,
 ): Promise<string | null> {
   const contents = options.messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
@@ -45,6 +46,7 @@ async function callGoogleGenerateContent(
       generationConfig: {
         ...(options.jsonMode ? { responseMimeType: "application/json" } : {}),
         temperature: options.temperature ?? 0.4,
+        ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       },
     }),
     signal: AbortSignal.timeout(options.timeoutMs ?? 22000),
@@ -153,6 +155,7 @@ export async function callAiModel(
         const text = await callGoogleGenerateContent(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
           options,
+          model === "gemini-3.5-flash",
         );
         if (text) return { text, provider: "gemini" };
       } catch {

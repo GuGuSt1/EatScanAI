@@ -6,6 +6,58 @@ import * as schema from "@/db/schema";
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
+function normalizeOrigin(raw?: string | null): string | null {
+  const trimmed = raw?.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
+export function resolveBaseUrl(): string {
+  const configured = normalizeOrigin(process.env.BETTER_AUTH_URL);
+  const publicUrl = normalizeOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  const vercelProd = normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  const vercelPreview = normalizeOrigin(process.env.VERCEL_URL);
+
+  // En développement local, évite les erreurs `state_mismatch` / cookies sécurisés
+  // si `.env.local` contient l'URL de production Vercel.
+  if (process.env.NODE_ENV !== "production") {
+    if (!configured || configured.includes("vercel.app")) {
+      return "http://localhost:3000";
+    }
+    return configured;
+  }
+
+  return (
+    configured ||
+    vercelProd ||
+    vercelPreview ||
+    publicUrl ||
+    "http://localhost:3000"
+  );
+}
+
+export function resolveTrustedOrigins(): string[] {
+  const candidates = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    normalizeOrigin(process.env.BETTER_AUTH_URL),
+    normalizeOrigin(process.env.NEXT_PUBLIC_APP_URL),
+    normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+    normalizeOrigin(process.env.VERCEL_URL),
+  ];
+
+  const origins: string[] = [];
+  for (const item of candidates) {
+    if (item && !origins.includes(item)) {
+      origins.push(item);
+    }
+  }
+  return origins;
+}
+
 export function isGoogleAuthConfigured(): boolean {
   return Boolean(
     process.env.GOOGLE_CLIENT_ID?.trim() &&
@@ -17,6 +69,8 @@ function createAuth() {
   const googleConfigured = isGoogleAuthConfigured();
 
   return betterAuth({
+    baseURL: resolveBaseUrl(),
+    trustedOrigins: resolveTrustedOrigins(),
     database: drizzleAdapter(getDb(), {
       provider: "pg",
       schema: {
@@ -36,6 +90,7 @@ function createAuth() {
             google: {
               clientId: process.env.GOOGLE_CLIENT_ID!.trim(),
               clientSecret: process.env.GOOGLE_CLIENT_SECRET!.trim(),
+              prompt: "select_account",
             },
           },
         }

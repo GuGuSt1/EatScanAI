@@ -95,6 +95,9 @@ async function callGeminiVision(params: {
           responseMimeType: "application/json",
           temperature: 0.1,
           maxOutputTokens: params.maxOutputTokens,
+          ...(params.model === "gemini-3.5-flash"
+            ? { thinkingConfig: { thinkingBudget: 0 } }
+            : {}),
         },
       }),
       signal: AbortSignal.timeout(20000),

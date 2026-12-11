@@ -32,11 +32,23 @@ export const PENDING_ONBOARDING_KEY = "eatscanai.pending-onboarding.v1";
 
 interface AuthFormProps {
   googleEnabled: boolean;
+  initialError?: string;
+}
+
+function mapOAuthError(code?: string): string | null {
+  if (!code) return null;
+  if (code === "access_denied") {
+    return "Connexion Google annulée.";
+  }
+  if (code === "state_mismatch") {
+    return "La session Google a expiré ou vient d'un autre domaine. Réessaie.";
+  }
+  return "Impossible de finaliser la connexion Google. Vérifie les URI de redirection autorisés dans Google Cloud Console.";
 }
 
 type AuthViewMode = "login" | "signup-test" | "signup-credentials";
 
-export function AuthForm({ googleEnabled }: AuthFormProps) {
+export function AuthForm({ googleEnabled, initialError }: AuthFormProps) {
   const router = useRouter();
   const { data: session } = useSession();
 
@@ -51,7 +63,9 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    mapOAuthError(initialError),
+  );
 
   // Si l'utilisateur est déjà connecté, renvoie directement vers le Journal
   useEffect(() => {
@@ -150,6 +164,7 @@ export function AuthForm({ googleEnabled }: AuthFormProps) {
       const res = await signIn.social({
         provider: "google",
         callbackURL: "/",
+        errorCallbackURL: "/login?error=google_oauth_failed",
       });
       if (res?.error) {
         setError(
