@@ -12,6 +12,7 @@ import {
   runBasicRecipeSanityCheck,
   searchCatalogRecipes,
 } from "@/modules/recipes";
+import { EXTRA_CATALOG_SEEDS } from "@/modules/recipes/catalog-extra";
 import {
   MAX_AI_RECIPE_PHOTO_BYTES,
   detectImageMimeFromBuffer,
@@ -53,8 +54,24 @@ describe("Module Recipes — Plats pré-enregistrés & Propositions du jour", ()
     expect(onePortion.calories).toBe(482);
   });
 
-  it("propose 4 repas différents chaque jour parmi 40+ recettes et permet la recherche par ingrédient", () => {
-    expect(RECIPES_CATALOG.length).toBeGreaterThanOrEqual(40);
+  it("propose 4 repas différents chaque jour parmi 100+ recettes complètes et permet la recherche par ingrédient", () => {
+    expect(RECIPES_CATALOG.length).toBeGreaterThanOrEqual(100);
+    expect(new Set(RECIPES_CATALOG.map((r) => r.id)).size).toBe(
+      RECIPES_CATALOG.length,
+    );
+
+    const extraById = new Map(EXTRA_CATALOG_SEEDS.map((s) => [s.id, s]));
+    for (const recipe of RECIPES_CATALOG) {
+      expect(recipe.ingredients.length).toBeGreaterThanOrEqual(2);
+      expect(recipe.steps.length).toBeGreaterThanOrEqual(1);
+      expect(recipe.totalNutrition.calories).toBeGreaterThan(50);
+
+      const extraSeed = extraById.get(recipe.id);
+      if (extraSeed) {
+        expect(recipe.ingredients).toHaveLength(extraSeed.ingredients.length);
+        expect(recipe.steps.length).toBeGreaterThanOrEqual(2);
+      }
+    }
 
     const day1 = getDailySuggestedRecipes("2026-12-07");
     const day2 = getDailySuggestedRecipes("2026-12-08");

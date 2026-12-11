@@ -1,5 +1,6 @@
 import type { MealType } from "@/modules/diary";
 import { CIQUAL_CATALOG } from "@/modules/foods";
+import { EXTRA_CATALOG_SEEDS } from "./catalog-extra";
 import { getCatalogRecipePhoto } from "./photo-matcher";
 import {
   buildSavedRecipe,
@@ -17,7 +18,7 @@ export interface CatalogRecipe extends SavedRecipe {
   isCommunity?: boolean;
 }
 
-interface CatalogSeed {
+export interface CatalogSeed {
   id: string;
   name: string;
   description: string;
@@ -56,13 +57,16 @@ function makeCatalogRecipe(seed: CatalogSeed): CatalogRecipe {
     prepMinutes: seed.prepMinutes,
     tags: seed.tags,
     steps: seed.steps,
-    imageUrl: getCatalogRecipePhoto(seed.id, seed.mealType),
+    imageUrl: getCatalogRecipePhoto(seed.id, seed.mealType, {
+      name: seed.name,
+      ingredients: resolved.map((r) => r.food.name),
+    }),
   };
 }
 
 /**
- * Catalogue complet de 44 recettes équilibrées & variées (11 petit-déj, 12 déjeuners,
- * 12 dîners, 9 collations) construites sur les données Ciqual ANSES.
+ * Catalogue complet de 110 recettes équilibrées & variées (26 petit-déj, 30 déjeuners,
+ * 30 dîners, 24 collations) construites sur les données Ciqual ANSES.
  */
 export const RECIPES_CATALOG: CatalogRecipe[] = [
   // =========================================================================
@@ -914,6 +918,7 @@ export const RECIPES_CATALOG: CatalogRecipe[] = [
       { ciqualId: "13050", grams: 120 },
     ],
   }),
+  ...EXTRA_CATALOG_SEEDS.map(makeCatalogRecipe),
 ];
 
 function normalizeText(value: string): string {

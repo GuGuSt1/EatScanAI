@@ -87,16 +87,33 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "merlu",
       "dorade",
       "truite",
+      "lieu",
+      "maquereau",
+      "sardine",
+      "crevette",
+      "moule",
       "poisson",
       "pave",
       "patate douce",
+      "butternut",
+      "asperge",
       "haricot",
     ],
   },
   {
     photoId: "cat-salade-quinoa-thon-avocat",
     mealTypes: ["lunch", "dinner"],
-    keywords: ["thon", "nicoise", "quinoa", "salade", "concombre", "avocat"],
+    keywords: [
+      "thon",
+      "nicoise",
+      "quinoa",
+      "salade",
+      "concombre",
+      "avocat",
+      "feta",
+      "betterave",
+      "mozzarella",
+    ],
   },
   {
     photoId: "cat-pates-poulet-epinards-emmental",
@@ -107,10 +124,13 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "penne",
       "tagliatelle",
       "fusilli",
+      "gnocchi",
       "poulet",
       "epinard",
       "emmental",
       "creme",
+      "champignon",
+      "chou-fleur",
     ],
   },
   {
@@ -122,10 +142,12 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "penne",
       "tagliatelle",
       "fusilli",
+      "gnocchi",
       "dinde",
       "tomate",
       "bolognaise",
       "basilic",
+      "aubergine",
     ],
   },
   {
@@ -139,6 +161,9 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "poivron",
       "curry",
       "wok",
+      "couscous",
+      "semoule",
+      "boulgour",
     ],
   },
   {
@@ -153,6 +178,9 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "basmati",
       "grillé",
       "grille",
+      "crevette",
+      "mangue",
+      "edamame",
     ],
   },
   {
@@ -161,10 +189,14 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
     keywords: [
       "boeuf",
       "steak",
+      "bavette",
       "viande",
       "hache",
-      "bavette",
       "entrecote",
+      "porc",
+      "filet mignon",
+      "jambon",
+      "bresaola",
       "haricot",
       "patate douce",
     ],
@@ -176,6 +208,11 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "pois chiche",
       "lentille",
       "tofu",
+      "tempeh",
+      "seitan",
+      "haricot rouge",
+      "edamame",
+      "houmous",
       "dhal",
       "buddha",
       "vegetal",
@@ -183,12 +220,24 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "veggie",
       "poelee",
       "epinard",
+      "chili",
     ],
   },
   {
     photoId: "cat-avocado-egg-toast",
     mealTypes: ["breakfast", "lunch"],
-    keywords: ["tartine", "toast", "avocat", "pain", "poche", "oeuf"],
+    keywords: [
+      "tartine",
+      "toast",
+      "avocat",
+      "pain",
+      "poche",
+      "oeuf",
+      "chevre",
+      "bresaola",
+      "jambon",
+      "houmous",
+    ],
   },
   {
     photoId: "cat-omelette-epinards-emmental",
@@ -199,6 +248,9 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "frittata",
       "oeuf",
       "brouille",
+      "bacon",
+      "champignon",
+      "comte",
       "epinard",
       "emmental",
     ],
@@ -206,7 +258,17 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
   {
     photoId: "cat-overnight-oats-choco-noisette",
     mealTypes: ["breakfast", "snack"],
-    keywords: ["overnight", "chocolat", "cacao", "noisette", "lait", "avoine"],
+    keywords: [
+      "overnight",
+      "chia",
+      "pudding",
+      "chocolat",
+      "cacao",
+      "noisette",
+      "datte",
+      "lait",
+      "avoine",
+    ],
   },
   {
     photoId: "cat-porridge-skyr-banane",
@@ -216,12 +278,15 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "flocon",
       "avoine",
       "pancake",
+      "galette",
       "crepe",
       "gaufre",
       "muesli",
       "granola",
       "banane",
       "skyr",
+      "mangue",
+      "ananas",
     ],
   },
   {
@@ -234,22 +299,36 @@ const PHOTO_DESCRIPTORS: PhotoDescriptor[] = [
       "fruits rouges",
       "skyr",
       "chocolat",
+      "miel",
+      "peche",
+      "mangue",
     ],
   },
   {
     photoId: "cat-snack-fromage-blanc-myrtilles",
     mealTypes: ["snack", "breakfast"],
-    keywords: ["fromage blanc", "myrtille", "yaourt", "cottage", "faisses"],
+    keywords: [
+      "fromage blanc",
+      "cottage",
+      "petit-suisse",
+      "myrtille",
+      "yaourt",
+      "faisses",
+      "ananas",
+      "clementine",
+      "raisin",
+      "comte",
+    ],
   },
   {
     photoId: "cat-snack-kiwi-noix",
     mealTypes: ["snack", "breakfast"],
-    keywords: ["kiwi", "noix", "yaourt grec", "cerneau"],
+    keywords: ["kiwi", "noix", "cajou", "yaourt grec", "cerneau", "peche"],
   },
   {
     photoId: "cat-snack-pomme-amandes",
     mealTypes: ["snack", "breakfast"],
-    keywords: ["pomme", "cannelle", "amande", "compote"],
+    keywords: ["pomme", "poire", "cannelle", "amande", "compote"],
   },
   {
     photoId: "cat-snack-shaker-whey-banane",
@@ -285,6 +364,7 @@ function normalizeSearchText(value: string): string {
 export function getCatalogRecipePhoto(
   recipeId: string,
   mealType: MealType,
+  fallbackContext?: { name: string; ingredients?: string[] },
 ): string {
   if (VERIFIED_PHOTO_SET.has(recipeId)) {
     return `/meals/recipes/${recipeId}.webp`;
@@ -292,6 +372,13 @@ export function getCatalogRecipePhoto(
   const alias = CATALOG_PHOTO_ALIASES[recipeId];
   if (alias) {
     return `/meals/recipes/${alias}.webp`;
+  }
+  if (fallbackContext) {
+    return resolveFallbackRecipePhoto({
+      name: fallbackContext.name,
+      ingredients: fallbackContext.ingredients,
+      mealType,
+    });
   }
   return DEFAULT_MEAL_PHOTOS[mealType];
 }
