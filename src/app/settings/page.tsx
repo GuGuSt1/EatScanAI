@@ -11,6 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { DevicePermissionsCard } from "@/components/settings/device-permissions-card";
+import { NotificationScheduleCard } from "@/components/settings/notification-schedule-card";
 import { useDiary, type DietMode } from "@/modules/diary";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
@@ -260,6 +261,9 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Paramétrage horaire des rappels & Live Activity */}
+      <NotificationScheduleCard />
 
       {/* Autorisations appareil : Notifications, Micro & Caméra */}
       <DevicePermissionsCard />

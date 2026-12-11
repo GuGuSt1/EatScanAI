@@ -182,9 +182,18 @@ export function NotificationCenter() {
 
               {/* Préférences de rappels */}
               <div className="mt-5 space-y-2.5 border-t border-border pt-4">
-                <p className="text-xs font-semibold text-foreground">
-                  Paramètres des rappels
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">
+                    Paramètres des rappels
+                  </p>
+                  <Link
+                    href="/settings#notifications"
+                    onClick={() => setOpen(false)}
+                    className="text-[11px] font-semibold text-primary hover:underline"
+                  >
+                    Régler les horaires →
+                  </Link>
+                </div>
 
                 <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs">
                   <span className="flex items-center gap-2 font-medium">

@@ -28,6 +28,7 @@ import { EditGoalsModal } from "@/components/diary/edit-goals-modal";
 import { QuickNlMealBar } from "@/components/diary/quick-nl-meal-bar";
 import { SuggestMealModal } from "@/components/diary/suggest-meal-modal";
 import { FoodSearchPanel } from "@/components/foods/food-search-panel";
+import { LiveActivityBanner } from "@/components/notifications/live-activity-banner";
 import {
   MEAL_TYPES,
   formatFrenchDateLabel,
@@ -156,6 +157,13 @@ export function DailyDiaryView() {
 
   return (
     <div className="space-y-6">
+      {/* Carte persistante style Live Activity iPhone */}
+      {selectedDate === todayIso && (
+        <LiveActivityBanner
+          onQuickLogMeal={(mealType) => setModalMealType(mealType)}
+        />
+      )}
+
       {/* Barre supérieure : Date & Mode régime */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>

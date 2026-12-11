@@ -69,15 +69,21 @@ self.addEventListener("push", (event) => {
       body: payload.body,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      data: { url: payload.url || "/" },
+      tag: payload.tag || "eatscanai-live-reminder",
+      requireInteraction: payload.requireInteraction ?? true,
+      renotify: true,
+      data: { url: payload.url || "/", quickWaterMl: payload.quickWaterMl },
     }),
   );
 });
 
-// Ouvre directement la bonne page au clic sur la notification
+// Ouvre directement la bonne page ou ajoute +250 ml d'eau au clic sur la notification
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "/";
+  const isAddWater = event.action === "add-water";
+  const quickWaterMl = Number(event.notification.data?.quickWaterMl) || 250;
+  const baseUrl = event.notification.data?.url || "/";
+  const targetUrl = isAddWater ? `/?quickWater=${quickWaterMl}` : baseUrl;
 
   event.waitUntil(
     self.clients
@@ -85,7 +91,14 @@ self.addEventListener("notificationclick", (event) => {
       .then((clientList) => {
         for (const client of clientList) {
           if ("focus" in client) {
-            client.navigate?.(targetUrl);
+            if (isAddWater) {
+              client.postMessage({
+                type: "EATSCAN_QUICK_WATER",
+                ml: quickWaterMl,
+              });
+            } else {
+              client.navigate?.(targetUrl);
+            }
             return client.focus();
           }
         }
