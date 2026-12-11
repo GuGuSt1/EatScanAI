@@ -122,6 +122,7 @@ async function callOpenAiCompatibleVision(params: {
   mimeType: string;
   maxTokens: number;
 }): Promise<{ ok: true; text: string } | { ok: false; status: number }> {
+  const isNvidia = params.endpoint.includes("nvidia.com");
   const res = await fetch(params.endpoint, {
     method: "POST",
     headers: {
@@ -132,6 +133,9 @@ async function callOpenAiCompatibleVision(params: {
       model: params.model,
       temperature: 0.1,
       max_tokens: params.maxTokens,
+      ...(isNvidia
+        ? { chat_template_kwargs: { enable_thinking: false } }
+        : {}),
       response_format: { type: "json_object" },
       messages: [
         {
@@ -166,7 +170,7 @@ async function callOpenAiCompatibleVision(params: {
 /**
  * Analyse une photo d'assiette en mode ultra-économe en tokens :
  * - Cache SHA-256 (0 token si photo + indice déjà scannés)
- * - Mode `eco` (512px, Groq Vision / gemini-2.5-flash-lite / NVIDIA Nemotron 3.5 VL) ou `hd` (768px, NVIDIA Nemotron 3.5 VL / gemini-2.5-flash)
+ * - Mode `eco` (512px, Groq Vision / gemini-3.5-flash-lite / NVIDIA Nemotron 3.5 VL) ou `hd` (768px, gemini-3.5-flash / NVIDIA Nemotron 3.5 VL)
  * - Sortie JSON ultra-compacte (~55 tokens prompt + indice court optionnel)
  * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
@@ -212,7 +216,7 @@ export async function POST(request: Request) {
   }
 
   const prompt = buildVisionPrompt(hint, mode);
-  const maxOutputTokens = mode === "hd" ? 650 : 420;
+  const maxOutputTokens = mode === "hd" ? 1024 : 750;
 
   type ProviderAttempt = {
     label: string;
@@ -251,11 +255,11 @@ export async function POST(request: Request) {
     if (groqKey) attempts.push(groqAttempt(groqKey));
     if (geminiKey) {
       attempts.push({
-        label: "Gemini 2.5 Flash-Lite",
+        label: "Gemini 3.5 Flash-Lite",
         run: () =>
           callGeminiVision({
             apiKey: geminiKey,
-            model: "gemini-2.5-flash-lite",
+            model: "gemini-3.5-flash-lite",
             prompt,
             imageBase64,
             mimeType,
@@ -266,11 +270,11 @@ export async function POST(request: Request) {
     if (nvidiaKey) attempts.push(nvidiaAttempt(nvidiaKey));
     if (geminiKey) {
       attempts.push({
-        label: "Gemini 2.5 Flash",
+        label: "Gemini 3.5 Flash",
         run: () =>
           callGeminiVision({
             apiKey: geminiKey,
-            model: "gemini-2.5-flash",
+            model: "gemini-3.5-flash",
             prompt,
             imageBase64,
             mimeType,
@@ -279,14 +283,13 @@ export async function POST(request: Request) {
       });
     }
   } else {
-    if (nvidiaKey) attempts.push(nvidiaAttempt(nvidiaKey));
     if (geminiKey) {
       attempts.push({
-        label: "Gemini 2.5 Flash",
+        label: "Gemini 3.5 Flash",
         run: () =>
           callGeminiVision({
             apiKey: geminiKey,
-            model: "gemini-2.5-flash",
+            model: "gemini-3.5-flash",
             prompt,
             imageBase64,
             mimeType,
@@ -294,13 +297,14 @@ export async function POST(request: Request) {
           }),
       });
     }
+    if (nvidiaKey) attempts.push(nvidiaAttempt(nvidiaKey));
     if (geminiKey) {
       attempts.push({
-        label: "Gemini 2.5 Flash-Lite",
+        label: "Gemini 3.5 Flash-Lite",
         run: () =>
           callGeminiVision({
             apiKey: geminiKey,
-            model: "gemini-2.5-flash-lite",
+            model: "gemini-3.5-flash-lite",
             prompt,
             imageBase64,
             mimeType,

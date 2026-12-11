@@ -1,7 +1,7 @@
 /**
  * Client IA unifié pour EatScanAI.
  * Utilise Google Gemini en priorité, avec secours automatique sur
- * NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`) et Neon AI Gateway.
+ * NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`) et Neon AI Gateway.
  */
 
 export interface AiChatMessage {
@@ -74,6 +74,7 @@ async function callOpenAiCompatibleChat(
   ];
 
   for (const model of models) {
+    const isNvidia = endpoint.includes("nvidia.com");
     try {
       const res = await fetch(endpoint, {
         method: "POST",
@@ -85,6 +86,9 @@ async function callOpenAiCompatibleChat(
           model,
           messages,
           temperature: options.temperature ?? 0.4,
+          ...(isNvidia
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
           ...(options.jsonMode
             ? { response_format: { type: "json_object" } }
             : {}),
@@ -115,8 +119,8 @@ async function callNvidiaNim(
     "https://integrate.api.nvidia.com/v1/chat/completions",
     apiKey,
     [
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
       "nvidia/nemotron-3.5-super-vl-120b-a12b",
-      "nvidia/llama-3.3-nemotron-super-49b-v1.5",
     ],
     options,
   );
@@ -141,13 +145,9 @@ export async function callAiModel(
 ): Promise<CallAiResult | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
-  // 1. Google Gemini API — modèles Flash / Flash-Lite en priorité
+  // 1. Google Gemini API — modèles 3.5 Flash / Flash-Lite en priorité
   if (apiKey) {
-    const models = [
-      "gemini-3.5-flash-lite",
-      "gemini-3.5-flash",
-      "gemini-2.5-flash-lite",
-    ];
+    const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
     for (const model of models) {
       try {
         const text = await callGoogleGenerateContent(
