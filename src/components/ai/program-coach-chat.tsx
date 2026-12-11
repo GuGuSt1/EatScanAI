@@ -16,7 +16,11 @@ import type {
   ProgramCoachAction,
   ProgramCoachProposal,
 } from "@/app/api/ai/program-chat/route";
-import { useDiary, type MealType } from "@/modules/diary";
+import {
+  formatLocalDateIso,
+  useDiary,
+  type MealType,
+} from "@/modules/diary";
 import { useOnboardingProfile } from "@/modules/onboarding/use-onboarding-profile";
 import {
   getWeekDays,
@@ -37,10 +41,10 @@ interface ChatMessage {
 }
 
 const QUICK_PROMPTS = [
-  "Je ne prends plus de poids malgré mes calories, que me conseilles-tu ?",
+  "Que me reste-t-il à manger aujourd'hui selon ce que j'ai déjà pris ?",
+  "Est-ce que j'ai assez de protéines aujourd'hui ?",
   "J'ai souvent faim le soir, comment ajuster mon programme ?",
-  "Je veux sécher sans perdre de muscle",
-  "Peux-tu adapter ma semaine sans poisson ?",
+  "Je ne prends plus de poids malgré mes calories, que me conseilles-tu ?",
 ];
 
 const MEAL_LABEL_MAP: Record<MealType, string> = {
@@ -63,7 +67,14 @@ const NO_REGEX =
 
 export function ProgramCoachChat() {
   const pathname = usePathname();
-  const { todayIso, goals, updateGoals } = useDiary();
+  const {
+    todayIso,
+    goals,
+    updateGoals,
+    getDayEntries,
+    getDayTotals,
+    getDayWater,
+  } = useDiary();
   const { profile } = useOnboardingProfile();
   const {
     items: plannedItems,
@@ -318,6 +329,51 @@ export function ProgramCoachChat() {
       summaryMap.set(key, existing);
     }
 
+    const activeDate = todayIso || formatLocalDateIso();
+    const todayEntries = getDayEntries(activeDate);
+    const todayTotals = getDayTotals(activeDate);
+    const todayWaterMl = getDayWater(activeDate);
+
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+    const mealOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
+    const groupedMeals = mealOrder
+      .map((mealType) => {
+        const items = todayEntries
+          .filter((entry) => entry.mealType === mealType)
+          .slice(0, 30)
+          .map((entry) => ({
+            name: entry.label,
+            quantityGrams: Math.round(entry.quantityGrams),
+            baseUnit: entry.baseUnit,
+            calories: Math.round(entry.nutritionSnapshot.calories),
+            protein: round1(entry.nutritionSnapshot.protein),
+            carbs: round1(entry.nutritionSnapshot.carbs),
+            fat: round1(entry.nutritionSnapshot.fat),
+          }));
+        return { mealType, items };
+      })
+      .filter((group) => group.items.length > 0);
+
+    const todayDiary = {
+      consumed: {
+        calories: Math.round(todayTotals.calories),
+        protein: round1(todayTotals.protein),
+        carbs: round1(todayTotals.carbs),
+        fat: round1(todayTotals.fat),
+        fiber: round1(todayTotals.fiber),
+        waterMl: Math.round(todayWaterMl),
+      },
+      remaining: {
+        calories: Math.round(goals.targetCalories - todayTotals.calories),
+        protein: round1(goals.targetProteinG - todayTotals.protein),
+        carbs: round1(goals.targetCarbsG - todayTotals.carbs),
+        fat: round1(goals.targetFatG - todayTotals.fat),
+        fiber: round1(goals.targetFiberG - todayTotals.fiber),
+        waterMl: Math.round(goals.targetWaterMl - todayWaterMl),
+      },
+      meals: groupedMeals,
+    };
+
     try {
       const res = await fetch("/api/ai/program-chat", {
         method: "POST",
@@ -327,12 +383,13 @@ export function ProgramCoachChat() {
             .filter((m) => m.id !== "welcome")
             .slice(-16)
             .map((m) => ({ role: m.role, content: m.content })),
-          todayIso: todayIso || "2026-12-07",
+          todayIso: activeDate,
           weekDates: weekDays.map((d) => ({
             iso: d.iso,
             label: `${d.shortName} ${d.dayNumber}`,
           })),
           goals,
+          todayDiary,
           plannedSummary: Array.from(summaryMap.values()),
           dietaryPreferences: profile?.input.dietaryPreferences ?? ["omnivore"],
         }),

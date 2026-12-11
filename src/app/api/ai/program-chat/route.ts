@@ -5,6 +5,41 @@ import { RECIPES_CATALOG } from "@/modules/recipes/catalog";
 
 const mealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack"]);
 
+const diaryMacroSummarySchema = z.object({
+  calories: z.number(),
+  protein: z.number(),
+  carbs: z.number(),
+  fat: z.number(),
+  fiber: z.number(),
+  waterMl: z.number(),
+});
+
+const todayDiarySchema = z.object({
+  consumed: diaryMacroSummarySchema,
+  remaining: diaryMacroSummarySchema,
+  meals: z
+    .array(
+      z.object({
+        mealType: mealTypeSchema,
+        items: z
+          .array(
+            z.object({
+              name: z.string(),
+              quantityGrams: z.number(),
+              baseUnit: z.enum(["g", "ml"]).default("g"),
+              calories: z.number(),
+              protein: z.number(),
+              carbs: z.number(),
+              fat: z.number(),
+            }),
+          )
+          .max(30),
+      }),
+    )
+    .max(4)
+    .default([]),
+});
+
 const requestSchema = z.object({
   messages: z
     .array(
@@ -34,6 +69,7 @@ const requestSchema = z.object({
     targetFiberG: z.number(),
     targetWaterMl: z.number(),
   }),
+  todayDiary: todayDiarySchema.optional(),
   plannedSummary: z
     .array(
       z.object({
@@ -205,11 +241,44 @@ export async function POST(request: Request) {
     todayIso,
     weekDates,
     goals,
+    todayDiary,
     plannedSummary,
     dietaryPreferences,
   } = parsed.data;
 
   const validRecipeIds = new Set(RECIPES_CATALOG.map((r) => r.id));
+
+  const mealLabelMap: Record<z.infer<typeof mealTypeSchema>, string> = {
+    breakfast: "Petit-déjeuner",
+    lunch: "Déjeuner",
+    dinner: "Dîner",
+    snack: "Collation",
+  };
+
+  const fmtRemain = (val: number, unit: string) =>
+    val < 0 ? `dépassé de ${Math.abs(val)}${unit}` : `${val}${unit}`;
+
+  const todayDiaryBlock = todayDiary
+    ? [
+        `- Déjà consommé aujourd'hui : ${todayDiary.consumed.calories}kcal, P=${todayDiary.consumed.protein}g, G=${todayDiary.consumed.carbs}g, L=${todayDiary.consumed.fat}g, Fib=${todayDiary.consumed.fiber}g, Eau=${todayDiary.consumed.waterMl}ml`,
+        `- Reste pour aujourd'hui : ${fmtRemain(todayDiary.remaining.calories, "kcal")}, P=${fmtRemain(todayDiary.remaining.protein, "g")}, G=${fmtRemain(todayDiary.remaining.carbs, "g")}, L=${fmtRemain(todayDiary.remaining.fat, "g")}, Fib=${fmtRemain(todayDiary.remaining.fiber, "g")}, Eau=${fmtRemain(todayDiary.remaining.waterMl, "ml")}`,
+        `- Repas déjà enregistrés aujourd'hui : ${
+          todayDiary.meals.length > 0
+            ? todayDiary.meals
+                .map(
+                  (m) =>
+                    `${mealLabelMap[m.mealType]}: ${m.items
+                      .map(
+                        (i) =>
+                          `${i.name} (${i.quantityGrams}${i.baseUnit}, ${i.calories}kcal, P${i.protein}g)`,
+                      )
+                      .join(", ")}`,
+                )
+                .join(" | ")
+            : "aucun repas enregistré pour l'instant"
+        }`,
+      ].join("\n")
+    : "- Journal du jour : non transmis";
 
   // Format ultra-compact (4x moins de tokens -> réponse < 1 seconde)
   const compactCatalog = RECIPES_CATALOG.map(
@@ -219,6 +288,7 @@ export async function POST(request: Request) {
 
   const systemPrompt = `Tu es un vrai coach diététicien-nutritionniste humain, bienveillant, concis et ultra-pertinent dans EatScanAI.
 Tu tiens de VRAIES discussions naturelles en français : tu analyses la situation (métabolisme, sport, faim, prise de masse, sèche, repas) et tu ANTICIPES ("proshot") les questions basiques suivantes en proposant 2 ou 3 réponses rapides cliquables dans "suggestedReplies" pour que l'utilisateur n'ait presque pas à taper.
+Tu as un accès EN DIRECT à tout ce que l'utilisateur a déjà mangé et bu aujourd'hui (journal du jour + macros consommées et restantes) : appuie-toi systématiquement dessus quand il demande ce qu'il lui reste à manger, s'il a assez de protéines/eau, ou d'adapter un repas à sa journée.
 
 RÈGLE D'OR :
 - Ne modifie JAMAIS le programme sans accord explicite !
@@ -231,6 +301,7 @@ Contexte :
 - Aujourd'hui : ${todayIso}
 - Semaine : ${weekDates.map((d) => `${d.label}=${d.iso}`).join(", ")}
 - Objectifs : mode=${goals.mode}, ${goals.targetCalories}kcal, P=${goals.targetProteinG}g, G=${goals.targetCarbsG}g, L=${goals.targetFatG}g, Fib=${goals.targetFiberG}g, Eau=${goals.targetWaterMl}ml
+${todayDiaryBlock}
 - Préférences : ${dietaryPreferences.join(", ")}
 - Plan actuel : ${plannedSummary.length ? plannedSummary.map((p) => `${p.date} ${p.mealType}: ${p.items.join(", ")}`).join(" ; ") : "vide"}
 - Catalogue recettes (id|nom|repas|kcal|P|tags) :
