@@ -6,8 +6,32 @@ import { requestFoodEnrichment } from "@/modules/ai-agent/client";
 import { useDiary, type MealType } from "@/modules/diary";
 import type { FoodItem } from "@/modules/foods";
 import { scaleNutrition } from "@/modules/nutrition";
+import { buildSavedRecipe, recipeToFoodItem } from "@/modules/recipes";
 import { buildBalancedDietDayTemplate } from "./presets";
 import type { PlannedItem } from "./types";
+
+function buildDiaryFoodForRecipeGroup(groupItems: PlannedItem[]): {
+  food: FoodItem;
+  quantityGrams: number;
+} {
+  const first = groupItems[0];
+  const recipeName = first.recipeName?.trim() || first.food.name || "Recette";
+  const saved = buildSavedRecipe({
+    id: first.recipeId ?? first.recipeGroupId ?? `plan-recipe-${first.id}`,
+    name: recipeName,
+    servings: 1,
+    ingredients: groupItems.map((item, idx) => ({
+      id: `${item.id}-${idx}`,
+      food: item.food,
+      quantityGrams: item.quantityGrams,
+    })),
+  });
+  const food = recipeToFoodItem(saved);
+  return {
+    food,
+    quantityGrams: food.defaultServingGrams,
+  };
+}
 
 const PLAN_STORAGE_KEY = "eatscanai.weekly-plan.v1";
 
@@ -177,15 +201,19 @@ export function useWeeklyPlan() {
 
   /**
    * Supprime d'un seul coup tous les ingrédients d'une recette planifiée
-   * (et leurs éventuelles entrées déjà cochées dans le journal).
+   * (et son entrée éventuellement déjà cochée dans le journal).
    */
   const removePlannedRecipeGroup = useCallback(
     (recipeGroupId: string) => {
       updateItems((prev) => {
+        const entryIdsToRemove = new Set<string>();
         for (const item of prev) {
           if (item.recipeGroupId === recipeGroupId && item.linkedDiaryEntryId) {
-            removeEntry(item.linkedDiaryEntryId);
+            entryIdsToRemove.add(item.linkedDiaryEntryId);
           }
+        }
+        for (const entryId of entryIdsToRemove) {
+          removeEntry(entryId);
         }
         return prev.filter((i) => i.recipeGroupId !== recipeGroupId);
       });
@@ -194,7 +222,8 @@ export function useWeeklyPlan() {
   );
 
   /**
-   * Coche ou décoche d'un bloc toute une recette planifiée et synchronise le journal.
+   * Coche ou décoche d'un bloc toute une recette planifiée et synchronise une
+   * entrée Plat unique dans le journal (avec tous les nutriments cumulés).
    */
   const togglePlannedRecipeGroup = useCallback(
     (recipeGroupId: string) => {
@@ -204,34 +233,50 @@ export function useWeeklyPlan() {
         const allChecked = groupItems.every((i) => i.checked);
         const nowIso = new Date().toISOString();
 
-        return prev.map((item) => {
-          if (item.recipeGroupId !== recipeGroupId) return item;
-
-          if (allChecked) {
+        if (allChecked) {
+          const entryIdsToRemove = new Set<string>();
+          for (const item of groupItems) {
             if (item.linkedDiaryEntryId) {
-              removeEntry(item.linkedDiaryEntryId);
+              entryIdsToRemove.add(item.linkedDiaryEntryId);
             }
-            return {
-              ...item,
-              checked: false,
-              checkedAt: null,
-              linkedDiaryEntryId: null,
-            };
           }
+          for (const entryId of entryIdsToRemove) {
+            removeEntry(entryId);
+          }
+          return prev.map((item) =>
+            item.recipeGroupId === recipeGroupId
+              ? {
+                  ...item,
+                  checked: false,
+                  checkedAt: null,
+                  linkedDiaryEntryId: null,
+                }
+              : item,
+          );
+        }
 
-          if (item.checked) return item;
-          const diaryEntryId = addFoodToMeal({
-            date: item.date,
-            mealType: item.mealType,
-            food: item.food,
-            quantityGrams: item.quantityGrams,
-            existingIntel: item.aiIntel ?? null,
+        const existingEntryId =
+          groupItems.find((i) => i.checked && i.linkedDiaryEntryId)
+            ?.linkedDiaryEntryId ?? null;
+        let sharedDiaryEntryId = existingEntryId;
+        if (!sharedDiaryEntryId) {
+          const { food, quantityGrams } =
+            buildDiaryFoodForRecipeGroup(groupItems);
+          sharedDiaryEntryId = addFoodToMeal({
+            date: groupItems[0].date,
+            mealType: groupItems[0].mealType,
+            food,
+            quantityGrams,
           });
+        }
+
+        return prev.map((item) => {
+          if (item.recipeGroupId !== recipeGroupId || item.checked) return item;
           return {
             ...item,
             checked: true,
             checkedAt: nowIso,
-            linkedDiaryEntryId: diaryEntryId,
+            linkedDiaryEntryId: sharedDiaryEntryId,
           };
         });
       });
@@ -285,11 +330,48 @@ export function useWeeklyPlan() {
    */
   const checkAllInMeal = useCallback(
     (date: string, mealType: MealType) => {
-      updateItems((prev) =>
-        prev.map((item) => {
+      updateItems((prev) => {
+        const nowIso = new Date().toISOString();
+        const groupEntryIds = new Map<string, string | null>();
+
+        return prev.map((item) => {
           if (item.date !== date || item.mealType !== mealType || item.checked) {
             return item;
           }
+
+          if (item.recipeGroupId) {
+            let sharedEntryId: string | null;
+            if (groupEntryIds.has(item.recipeGroupId)) {
+              sharedEntryId = groupEntryIds.get(item.recipeGroupId) ?? null;
+            } else {
+              const groupItems = prev.filter(
+                (i) => i.recipeGroupId === item.recipeGroupId,
+              );
+              const existing =
+                groupItems.find((i) => i.checked && i.linkedDiaryEntryId)
+                  ?.linkedDiaryEntryId ?? null;
+              if (existing) {
+                sharedEntryId = existing;
+              } else {
+                const { food, quantityGrams } =
+                  buildDiaryFoodForRecipeGroup(groupItems);
+                sharedEntryId = addFoodToMeal({
+                  date,
+                  mealType,
+                  food,
+                  quantityGrams,
+                });
+              }
+              groupEntryIds.set(item.recipeGroupId, sharedEntryId);
+            }
+            return {
+              ...item,
+              checked: true,
+              checkedAt: nowIso,
+              linkedDiaryEntryId: sharedEntryId,
+            };
+          }
+
           const diaryEntryId = addFoodToMeal({
             date: item.date,
             mealType: item.mealType,
@@ -300,11 +382,11 @@ export function useWeeklyPlan() {
           return {
             ...item,
             checked: true,
-            checkedAt: new Date().toISOString(),
+            checkedAt: nowIso,
             linkedDiaryEntryId: diaryEntryId,
           };
-        }),
-      );
+        });
+      });
     },
     [addFoodToMeal, updateItems],
   );
@@ -384,10 +466,14 @@ export function useWeeklyPlan() {
   const clearDayPlan = useCallback(
     (date: string) => {
       updateItems((prev) => {
+        const entryIdsToRemove = new Set<string>();
         for (const item of prev) {
           if (item.date === date && item.linkedDiaryEntryId) {
-            removeEntry(item.linkedDiaryEntryId);
+            entryIdsToRemove.add(item.linkedDiaryEntryId);
           }
+        }
+        for (const entryId of entryIdsToRemove) {
+          removeEntry(entryId);
         }
         return prev.filter((item) => item.date !== date);
       });
@@ -398,14 +484,18 @@ export function useWeeklyPlan() {
   const clearMealPlan = useCallback(
     (date: string, mealType: MealType) => {
       updateItems((prev) => {
+        const entryIdsToRemove = new Set<string>();
         for (const item of prev) {
           if (
             item.date === date &&
             item.mealType === mealType &&
             item.linkedDiaryEntryId
           ) {
-            removeEntry(item.linkedDiaryEntryId);
+            entryIdsToRemove.add(item.linkedDiaryEntryId);
           }
+        }
+        for (const entryId of entryIdsToRemove) {
+          removeEntry(entryId);
         }
         return prev.filter(
           (item) => !(item.date === date && item.mealType === mealType),

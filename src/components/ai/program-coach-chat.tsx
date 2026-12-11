@@ -33,7 +33,11 @@ import {
   getWeekStartMonday,
   useWeeklyPlan,
 } from "@/modules/planner";
-import { RECIPES_CATALOG } from "@/modules/recipes/catalog";
+import {
+  RECIPES_CATALOG,
+  buildSavedRecipe,
+  recipeToFoodItem,
+} from "@/modules/recipes";
 import { cn } from "@/lib/utils";
 
 interface ChatMessage {
@@ -277,14 +281,29 @@ export function ProgramCoachChat() {
           ? recipe.calories / catalogMatch.totalNutrition.calories
           : 1;
       const scale = Math.min(2.5, Math.max(0.4, ratioRaw));
-      for (const ing of catalogMatch.ingredients) {
-        addFoodToMeal({
-          date: activeDate,
-          mealType: recipe.mealType,
+      const saved = buildSavedRecipe({
+        id: catalogMatch.id,
+        name: catalogMatch.name,
+        description: catalogMatch.description,
+        imageUrl: catalogMatch.imageUrl,
+        servings: 1,
+        ingredients: catalogMatch.ingredients.map((ing, idx) => ({
+          id: `${catalogMatch.id}-${idx}`,
           food: ing.food,
-          quantityGrams: Math.max(5, Math.round(ing.quantityGrams * scale)),
-        });
-      }
+          quantityGrams: ing.quantityGrams,
+        })),
+      });
+      const food = recipeToFoodItem(saved);
+      const scaledGrams = Math.max(
+        20,
+        Math.round(food.defaultServingGrams * scale),
+      );
+      addFoodToMeal({
+        date: activeDate,
+        mealType: recipe.mealType,
+        food,
+        quantityGrams: scaledGrams,
+      });
     } else {
       const customFood: FoodItem = {
         id: `coach-recipe:${crypto.randomUUID()}`,
