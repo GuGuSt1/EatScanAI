@@ -2,6 +2,7 @@ import { desc } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { communityRecipes, getDb } from "@/db";
 import { isDatabaseConfigured } from "@/lib/env";
+import { guardApiRequest } from "@/lib/security";
 import type { CatalogRecipe } from "@/modules/recipes/catalog";
 import { resolveFallbackRecipePhoto } from "@/modules/recipes/photo-matcher";
 import { getRecipePhotoStates } from "@/modules/recipes/photo-storage";
@@ -11,7 +12,13 @@ import { getRecipePhotoStates } from "@/modules/recipes/photo-storage";
  * Les recettes en attente de génération photo (`pending`) sont différées jusqu'à
  * traitement par le cron quotidien (24h max, ou libérées avec fallback après expiration).
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "recipes:community",
+    rateLimit: { max: 90, windowMs: 60_000 },
+  });
+  if (!guard.ok) return guard.response;
+
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ recipes: [] });
   }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import {
   buildPlateCacheKey,
   getCachedPlateScan,
@@ -12,7 +13,7 @@ import type {
 } from "@/modules/scanner/types";
 
 const requestSchema = z.object({
-  imageBase64: z.string().min(100),
+  imageBase64: z.string().min(100).max(2_200_000),
   mimeType: z
     .enum(["image/jpeg", "image/png", "image/webp"])
     .default("image/jpeg"),
@@ -178,6 +179,15 @@ async function callOpenAiCompatibleVision(params: {
  * - Enrichissement des 38 nutriments en local via Fast-Food / Supermarché / Ciqual (302 aliments à 0 token)
  */
 export async function POST(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "ai:scan-plate",
+    rateLimit: { max: 15, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const groqKey = process.env.GROQ_API_KEY?.trim();
   const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
@@ -193,14 +203,10 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 2.5 * 1024 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsed = requestSchema.safeParse(body);
+  const parsed = requestSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Image manquante ou format non pris en charge." },

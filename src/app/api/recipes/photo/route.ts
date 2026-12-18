@@ -1,8 +1,7 @@
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import { saveUploadedRecipePhoto } from "@/modules/recipes/photo-storage";
 
 const uploadSchema = z.object({
@@ -21,6 +20,15 @@ const uploadSchema = z.object({
  * d'une recette utilisateur connectée et retourne son URL binaire cacheable.
  */
 export async function POST(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "recipes:photo:upload",
+    rateLimit: { max: 15, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Base de données PostgreSQL non configurée." },
@@ -28,28 +36,17 @@ export async function POST(request: Request) {
     );
   }
 
-  let session;
-  try {
-    session = await getAuth().api.getSession({ headers: await headers() });
-  } catch {
-    session = null;
-  }
-
-  if (!session?.user?.id) {
+  if (!guard.userId) {
     return NextResponse.json(
       { error: "Tu dois être connecté pour enregistrer une photo personnelle." },
       { status: 401 },
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 600 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsed = uploadSchema.safeParse(body);
+  const parsed = uploadSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Paramètres photo invalides." },
@@ -57,7 +54,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const safeUserId = session.user.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeUserId = guard.userId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const storageKey = `user-${safeUserId}-${parsed.data.recipeId}`;
 
   const ok = await saveUploadedRecipePhoto(storageKey, parsed.data.photoDataUrl);

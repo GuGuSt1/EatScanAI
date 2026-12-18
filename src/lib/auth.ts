@@ -68,8 +68,10 @@ export function isGoogleAuthConfigured(): boolean {
 function createAuth() {
   const googleConfigured = isGoogleAuthConfigured();
 
+  const baseUrl = resolveBaseUrl();
+
   return betterAuth({
-    baseURL: resolveBaseUrl(),
+    baseURL: baseUrl,
     trustedOrigins: resolveTrustedOrigins(),
     database: drizzleAdapter(getDb(), {
       provider: "pg",
@@ -83,6 +85,20 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+    },
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 60,
+      customRules: {
+        "/sign-in/email": { window: 60, max: 10 },
+        "/sign-up/email": { window: 60, max: 5 },
+        "/sign-in/social": { window: 60, max: 15 },
+      },
+    },
+    advanced: {
+      useSecureCookies:
+        process.env.VERCEL === "1" || baseUrl.startsWith("https://"),
     },
     ...(googleConfigured
       ? {

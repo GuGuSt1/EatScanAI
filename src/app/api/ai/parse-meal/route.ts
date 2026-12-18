@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import {
   searchCiqualCatalog,
   searchFastFoodCatalog,
@@ -12,7 +13,7 @@ import { emptyFoodNutrition } from "@/modules/nutrition";
 const requestSchema = z
   .object({
     text: z.string().trim().min(2).max(400).optional(),
-    audioBase64: z.string().min(100).max(12_000_000).optional(),
+    audioBase64: z.string().min(100).max(4_000_000).optional(),
     mimeType: z.string().trim().max(80).optional(),
   })
   .refine((d) => Boolean(d.text || d.audioBase64), {
@@ -138,14 +139,19 @@ async function resolveExtractedFood(item: {
  * Découpe une phrase ("2 œufs, 60g avoine et un Big Mac") et résout chaque aliment.
  */
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "JSON invalide." }, { status: 400 });
-  }
+  const guard = await guardApiRequest(request, {
+    bucket: "ai:parse-meal",
+    rateLimit: { max: 20, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
 
-  const parsed = requestSchema.safeParse(body);
+  const bodyRes = await readJsonBodyWithLimit(request, 4.5 * 1024 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = requestSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Décris ton repas (au moins 2 caractères)." },

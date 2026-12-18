@@ -1,14 +1,50 @@
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { communityRecipes, getDb } from "@/db";
-import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
-import { scaleNutrition } from "@/modules/nutrition";
+import {
+  guardApiRequest,
+  isSafeImageUrl,
+  readJsonBodyWithLimit,
+} from "@/lib/security";
+import type { FoodItem } from "@/modules/foods";
+import { emptyFoodNutrition, scaleNutrition } from "@/modules/nutrition";
 import { reviewRecipeForPublication } from "@/modules/recipes/ai-reviewer";
 import { generateOrQueueRecipePhoto } from "@/modules/recipes/photo-generator";
 import { saveUploadedRecipePhoto } from "@/modules/recipes/photo-storage";
-import { buildSavedRecipe, type RecipeIngredient } from "@/modules/recipes/types";
+import {
+  buildSavedRecipe,
+  type RecipeIngredient,
+} from "@/modules/recipes/types";
+
+const publishedFoodSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  source: z.enum([
+    "ciqual",
+    "fastfood",
+    "openfoodfacts",
+    "custom",
+    "ai_estimated",
+  ]),
+  externalId: z.string().max(120).nullable().optional(),
+  barcode: z.string().max(40).nullable().optional(),
+  name: z.string().trim().min(1).max(160),
+  brand: z.string().max(120).nullable().optional(),
+  category: z.string().max(120).nullable().optional(),
+  baseUnit: z.enum(["g", "ml"]).default("g"),
+  defaultServingGrams: z.number().finite().positive().max(5000).default(100),
+  defaultServingLabel: z.string().max(120).default("100 g"),
+  imageUrl: z
+    .string()
+    .max(2048)
+    .refine((val) => isSafeImageUrl(val), "URL image invalide")
+    .nullable()
+    .optional(),
+  nutriScore: z.string().max(10).nullable().optional(),
+  nutritionPer100g: z
+    .record(z.string(), z.number().finite().min(0).max(100_000).nullable())
+    .default({}),
+});
 
 const publishSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -16,25 +52,59 @@ const publishSchema = z.object({
   mealType: z.enum(["breakfast", "lunch", "dinner", "snack"]),
   prepMinutes: z.number().int().min(1).max(240).default(15),
   servings: z.number().positive().max(20).default(1),
-  cookedWeightGrams: z.number().positive().nullable().optional(),
-  steps: z.array(z.string().trim().min(1)).max(12).default([]),
+  cookedWeightGrams: z.number().positive().max(10_000).nullable().optional(),
+  steps: z.array(z.string().trim().min(1).max(500)).max(12).default([]),
   photoDataUrl: z.string().max(500_000).nullable().optional(),
   ingredients: z
     .array(
       z.object({
-        id: z.string(),
-        quantityGrams: z.number().positive(),
-        food: z.any(),
+        id: z.string().min(1).max(160),
+        quantityGrams: z.number().finite().positive().max(10_000),
+        food: publishedFoodSchema,
       }),
     )
     .min(1)
     .max(30),
 });
 
+function sanitizeFoodItem(raw: z.infer<typeof publishedFoodSchema>): FoodItem {
+  const nutrition = emptyFoodNutrition();
+  for (const key of Object.keys(nutrition) as Array<keyof typeof nutrition>) {
+    const val = raw.nutritionPer100g[key];
+    if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+      nutrition[key] = val;
+    }
+  }
+  return {
+    id: raw.id,
+    source: raw.source,
+    externalId: raw.externalId ?? null,
+    barcode: raw.barcode ?? null,
+    name: raw.name,
+    brand: raw.brand ?? null,
+    category: raw.category ?? null,
+    baseUnit: raw.baseUnit,
+    defaultServingGrams: raw.defaultServingGrams,
+    defaultServingLabel: raw.defaultServingLabel,
+    imageUrl: raw.imageUrl ?? null,
+    nutriScore: raw.nutriScore ?? null,
+    nutritionPer100g: nutrition,
+  };
+}
+
 /**
  * Publie une recette utilisateur dans la communauté après validation obligatoire par l'IA.
  */
 export async function POST(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "recipes:publish",
+    rateLimit: { max: 10, windowMs: 10 * 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Base de données PostgreSQL non configurée." },
@@ -42,37 +112,33 @@ export async function POST(request: Request) {
     );
   }
 
-  let session;
-  try {
-    session = await getAuth().api.getSession({ headers: await headers() });
-  } catch {
-    session = null;
-  }
-
-  if (!session?.user?.id) {
+  if (!guard.userId || !guard.user) {
     return NextResponse.json(
       { error: "Tu dois être connecté pour publier une recette publique." },
       { status: 401 },
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 600 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsed = publishSchema.safeParse(body);
+  const parsed = publishSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Vérifie le nom, les quantités et les ingrédients de ta recette." },
+      {
+        error:
+          "Vérifie le nom, les quantités et les ingrédients de ta recette.",
+      },
       { status: 400 },
     );
   }
 
   const data = parsed.data;
-  const typedIngredients = data.ingredients as RecipeIngredient[];
+  const typedIngredients: RecipeIngredient[] = data.ingredients.map((ing) => ({
+    id: ing.id,
+    quantityGrams: ing.quantityGrams,
+    food: sanitizeFoodItem(ing.food),
+  }));
 
   const computed = buildSavedRecipe({
     name: data.name,
@@ -113,14 +179,14 @@ export async function POST(request: Request) {
   try {
     const db = getDb();
     const authorName =
-      session.user.name?.trim() ||
-      session.user.email?.split("@")[0] ||
+      guard.user.name?.trim() ||
+      guard.user.email?.split("@")[0] ||
       "Membre EatScanAI";
 
     const [inserted] = await db
       .insert(communityRecipes)
       .values({
-        authorId: session.user.id,
+        authorId: guard.userId,
         authorName,
         name: computed.name,
         description: computed.description ?? null,
@@ -191,8 +257,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json(
       {
-        error:
-          "Impossible d'enregistrer en base. Pense à lancer `npm.cmd run db:push` pour créer la table community_recipes.",
+        error: "Impossible d'enregistrer la recette pour le moment.",
       },
       { status: 500 },
     );

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { guardApiRequest } from "@/lib/security";
 import {
   searchCiqualCatalog,
   searchFastFoodCatalog,
@@ -8,8 +9,14 @@ import {
 } from "@/modules/foods";
 
 export async function GET(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "foods:search",
+    rateLimit: { max: 90, windowMs: 60_000 },
+  });
+  if (!guard.ok) return guard.response;
+
   const { searchParams } = new URL(request.url);
-  const query = (searchParams.get("q") ?? "").trim();
+  const query = (searchParams.get("q") ?? "").trim().slice(0, 120);
   const sourceFilter = searchParams.get("source") ?? "all"; // all | ciqual | fastfood | openfoodfacts
   const limitParam = Number.parseInt(searchParams.get("limit") ?? "20", 10);
   const limit = Number.isFinite(limitParam)

@@ -1,8 +1,7 @@
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import { generateOrQueueRecipePhoto } from "@/modules/recipes/photo-generator";
 
 const generateSchema = z.object({
@@ -13,7 +12,7 @@ const generateSchema = z.object({
     .max(80)
     .regex(/^[a-z0-9_-]+$/i, "ID recette invalide"),
   name: z.string().trim().min(2).max(120),
-  ingredients: z.array(z.string().trim().min(1)).max(15).default([]),
+  ingredients: z.array(z.string().trim().min(1).max(80)).max(15).default([]),
   mealType: z.enum(["breakfast", "lunch", "dinner", "snack"]).optional(),
 });
 
@@ -23,6 +22,15 @@ const generateSchema = z.object({
  * en file d'attente différée (traitée sous 24h par le cron quotidien).
  */
 export async function POST(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "recipes:photo:generate",
+    rateLimit: { max: 10, windowMs: 10 * 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Base de données PostgreSQL non configurée." },
@@ -30,28 +38,17 @@ export async function POST(request: Request) {
     );
   }
 
-  let session;
-  try {
-    session = await getAuth().api.getSession({ headers: await headers() });
-  } catch {
-    session = null;
-  }
-
-  if (!session?.user?.id) {
+  if (!guard.userId) {
     return NextResponse.json(
       { error: "Tu dois être connecté pour générer une photo." },
       { status: 401 },
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 64 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsed = generateSchema.safeParse(body);
+  const parsed = generateSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Paramètres de génération photo invalides." },
@@ -59,7 +56,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const safeUserId = session.user.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeUserId = guard.userId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const storageKey = `user-${safeUserId}-${parsed.data.recipeId}`;
 
   const result = await generateOrQueueRecipePhoto({

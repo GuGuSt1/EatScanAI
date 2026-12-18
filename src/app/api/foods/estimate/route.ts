@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import type { FoodItem } from "@/modules/foods";
 import { emptyFoodNutrition } from "@/modules/nutrition";
 
@@ -22,6 +23,15 @@ const aiResponseSchema = z.object({
  * menu fast-food ou recette de restaurant non présent dans les catalogues fixes.
  */
 export async function POST(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "foods:estimate",
+    rateLimit: { max: 25, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return NextResponse.json(
@@ -34,14 +44,10 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Payload JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 128 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsedInput = requestSchema.safeParse(body);
+  const parsedInput = requestSchema.safeParse(bodyRes.data);
   if (!parsedInput.success) {
     return NextResponse.json(
       { error: "Indique un nom d'aliment ou de plat (2 caractères minimum)." },

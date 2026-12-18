@@ -1,38 +1,32 @@
 import { eq } from "drizzle-orm";
-import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, userAppState } from "@/db";
-import { getAuth } from "@/lib/auth";
 import { isDatabaseConfigured } from "@/lib/env";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 
 const syncPayloadSchema = z.object({
   diary: z.record(z.string(), z.unknown()).nullable().optional(),
-  weeklyPlan: z.array(z.unknown()).optional(),
-  recipes: z.array(z.unknown()).optional(),
-  favoriteRecipeIds: z.array(z.string()).optional(),
-  weightLog: z.array(z.unknown()).optional(),
+  weeklyPlan: z.array(z.unknown()).max(400).optional(),
+  recipes: z.array(z.unknown()).max(200).optional(),
+  favoriteRecipeIds: z.array(z.string().max(120)).max(500).optional(),
+  weightLog: z.array(z.unknown()).max(2000).optional(),
   onboardingProfile: z.record(z.string(), z.unknown()).nullable().optional(),
 });
-
-async function getAuthenticatedUserId(): Promise<string | null> {
-  if (!isDatabaseConfigured()) return null;
-  try {
-    const session = await getAuth().api.getSession({
-      headers: await headers(),
-    });
-    return session?.user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Récupère toutes les données sauvegardées de l'utilisateur connecté depuis PostgreSQL.
  */
-export async function GET() {
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
+export async function GET(request: Request) {
+  const guard = await guardApiRequest(request, {
+    bucket: "sync:get",
+    rateLimit: { max: 60, windowMs: 60_000 },
+    requireAuth: true,
+  });
+  if (!guard.ok) return guard.response;
+
+  const userId = guard.userId;
+  if (!userId || !isDatabaseConfigured()) {
     return NextResponse.json({ error: "Non authentifié." }, { status: 401 });
   }
 
@@ -58,19 +52,24 @@ export async function GET() {
  * Sauvegarde (upsert) toutes les données EatScanAI de l'utilisateur connecté dans PostgreSQL.
  */
 export async function PUT(request: Request) {
-  const userId = await getAuthenticatedUserId();
-  if (!userId) {
+  const guard = await guardApiRequest(request, {
+    bucket: "sync:put",
+    rateLimit: { max: 30, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
+
+  const userId = guard.userId;
+  if (!userId || !isDatabaseConfigured()) {
     return NextResponse.json({ error: "Non authentifié." }, { status: 401 });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "JSON invalide." }, { status: 400 });
-  }
+  const bodyRes = await readJsonBodyWithLimit(request, 2 * 1024 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
 
-  const parsed = syncPayloadSchema.safeParse(body);
+  const parsed = syncPayloadSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Payload de synchronisation invalide." },

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import type { MealType } from "@/modules/diary";
 import { RECIPES_CATALOG, type CatalogRecipe } from "@/modules/recipes/catalog";
 
@@ -115,14 +116,19 @@ function buildDeterministicWeekPlan(params: {
  * les préférences alimentaires et les favoris de l'utilisateur.
  */
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "JSON invalide." }, { status: 400 });
-  }
+  const guard = await guardApiRequest(request, {
+    bucket: "ai:plan-week",
+    rateLimit: { max: 10, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
 
-  const parsed = requestSchema.safeParse(body);
+  const bodyRes = await readJsonBodyWithLimit(request, 128 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = requestSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json({ error: "Paramètres invalides." }, { status: 400 });
   }

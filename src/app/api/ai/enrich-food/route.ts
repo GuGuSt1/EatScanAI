@@ -1,21 +1,24 @@
 import { NextResponse } from "next/server";
+import { guardApiRequest, readJsonBodyWithLimit } from "@/lib/security";
 import {
   enrichFoodRequestSchema,
   runNutritionEnrichmentAgent,
 } from "@/modules/ai-agent";
 
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Payload JSON invalide." },
-      { status: 400 },
-    );
-  }
+  const guard = await guardApiRequest(request, {
+    bucket: "ai:enrich-food",
+    rateLimit: { max: 40, windowMs: 60_000 },
+    requireAuth: true,
+    checkCsrf: true,
+    requireOriginInProd: true,
+  });
+  if (!guard.ok) return guard.response;
 
-  const parsed = enrichFoodRequestSchema.safeParse(body);
+  const bodyRes = await readJsonBodyWithLimit(request, 128 * 1024);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = enrichFoodRequestSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Paramètres d'enrichissement invalides." },

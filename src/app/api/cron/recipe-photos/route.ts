@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isDatabaseConfigured } from "@/lib/env";
+import { safeCompareSecret } from "@/lib/security";
 import { processPendingRecipePhotoJobs } from "@/modules/recipes/photo-generator";
 
 /**
@@ -17,8 +18,11 @@ export async function GET(request: Request) {
   }
 
   if (expectedSecret) {
-    const authHeader = request.headers.get("authorization");
-    if (authHeader !== `Bearer ${expectedSecret}`) {
+    const authHeader = request.headers.get("authorization") ?? "";
+    const bearer = authHeader.startsWith("Bearer ")
+      ? authHeader.slice("Bearer ".length)
+      : "";
+    if (!safeCompareSecret(bearer, expectedSecret)) {
       return NextResponse.json({ error: "Non autorisé." }, { status: 401 });
     }
   }
